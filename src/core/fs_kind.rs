@@ -173,8 +173,10 @@ fn mount_table() -> std::sync::Arc<Vec<MountEntry>> {
     /// 挂载表变化很慢，30 秒足够新挂上的 rclone 被识别到，又不至于每个链接都读一次
     const TTL: Duration = Duration::from_secs(30);
 
-    static CACHE: LazyLock<Mutex<Option<(Instant, Arc<Vec<MountEntry>>)>>> =
-        LazyLock::new(|| Mutex::new(None));
+    /// 缓存单元：`(读取时刻, 表)`
+    type MountCacheCell = Mutex<Option<(Instant, Arc<Vec<MountEntry>>)>>;
+
+    static CACHE: LazyLock<MountCacheCell> = LazyLock::new(|| Mutex::new(None));
 
     let mut guard = CACHE.lock().unwrap_or_else(|poison| poison.into_inner());
     if let Some((at, table)) = guard.as_ref()
