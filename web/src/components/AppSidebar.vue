@@ -107,7 +107,7 @@ const itemClass = (to: string) => [
       @click="router.push('/')"
     >
       <span
-        class="grid size-8 shrink-0 place-items-center rounded-lg bg-[linear-gradient(135deg,#818cf8,#4f46e5)] text-white shadow-md"
+        class="brand-mark grid size-8 shrink-0 place-items-center rounded-lg text-white shadow-md"
       >
         <AppIcon name="sparkle" :size="32" :stroke-width="1.75" />
       </span>

@@ -78,54 +78,53 @@ onMounted(async () => {
 </script>
 
 <template>
-  <section class="relative mx-auto w-full max-w-3xl px-4 py-10 md:px-8 md:py-16">
+  <section class="relative mx-auto w-full max-w-5xl px-5 py-12 md:px-10 md:py-20">
+    <!-- 顶部柔光：压到 10% 且缩小，避免浅色主题下大面积泛紫刺眼 -->
     <div
-      class="pointer-events-none absolute top-0 left-1/3 size-72 rounded-full bg-accent/20 blur-[110px]"
+      class="pointer-events-none absolute top-0 left-1/4 size-64 rounded-full bg-accent/10 blur-[100px]"
     />
 
     <div class="relative">
-      <p class="mb-2 text-xs font-medium tracking-[0.2em] text-accent uppercase">Asmoday</p>
-      <h1 class="text-2xl font-semibold tracking-tight text-ink md:text-4xl">
+      <p class="mb-3 text-xs font-semibold tracking-[0.24em] text-accent uppercase">Asmoday</p>
+      <h1 class="text-3xl font-semibold tracking-tight text-ink md:text-5xl">
         {{ t('portal.greeting') }}
       </h1>
-      <p class="mt-2 text-sm text-muted md:text-base">
+      <p class="mt-3 text-sm text-muted md:text-base">
         {{ t('portal.status') }}
       </p>
 
-      <div class="mt-8 space-y-3">
+      <!-- 核心入口：三张大卡片横排（PC），垂直布局 + 大图标，作为页面主视觉 -->
+      <div class="mt-10 grid gap-4 sm:grid-cols-3">
         <RouterLink
           v-for="entry in entries"
           :key="entry.to"
           :to="entry.to"
-          class="glass-card group flex items-center gap-4 rounded-2xl px-4 py-4 md:px-5"
+          class="glass-card group flex flex-col items-start gap-4 rounded-2xl p-5 md:p-6"
         >
           <span
-            class="grid size-11 shrink-0 place-items-center rounded-xl md:size-12"
+            class="grid size-14 shrink-0 place-items-center rounded-2xl md:size-16"
             :class="entry.tone"
           >
-            <AppIcon :name="entry.icon" :size="21" />
+            <AppIcon :name="entry.icon" :size="28" />
           </span>
-          <span class="min-w-0 flex-1">
+          <span class="min-w-0 w-full">
             <span
-              class="block text-sm font-semibold text-ink transition-colors md:text-base"
+              class="flex items-center justify-between text-base font-semibold text-ink transition-colors md:text-lg"
               :class="entry.hoverTone"
             >
               {{ t(`${entry.key}.title`) }}
+              <span class="text-muted transition-colors" :class="entry.hoverTone">
+                <AppIcon name="arrowRight" :size="18" />
+              </span>
             </span>
-            <span class="block truncate text-xs text-muted md:text-sm">{{ t(`${entry.key}.desc`) }}</span>
-          </span>
-          <span
-            class="hidden text-muted transition-colors md:block"
-            :class="entry.hoverTone"
-          >
-            <AppIcon name="arrowRight" :size="16" />
+            <span class="mt-1 block text-xs text-muted md:text-sm">{{ t(`${entry.key}.desc`) }}</span>
           </span>
         </RouterLink>
       </div>
 
-      <!-- 外部服务 -->
-      <div class="mt-10">
-        <div class="mb-3 flex items-center justify-between">
+      <!-- 外部服务：从属的紧凑卡片，两列（PC）/ 一列（窄屏） -->
+      <div class="mt-12">
+        <div class="mb-4 flex items-center justify-between border-t border-line pt-6">
           <h2 class="text-xs font-semibold tracking-[0.16em] text-muted uppercase">
             {{ t('portal.services.title') }}
           </h2>
@@ -138,14 +137,14 @@ onMounted(async () => {
           {{ t('portal.services.empty') }}
         </div>
 
-        <div v-else class="grid gap-3 sm:grid-cols-2">
+        <div v-else class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <a
             v-for="service in services"
             :key="service.id"
             :href="serviceHref(service)"
             target="_blank"
             rel="noopener noreferrer"
-            class="glass-card group flex items-center gap-3 rounded-2xl px-4 py-3.5 text-left"
+            class="glass-card group flex items-center gap-3 rounded-xl px-4 py-3.5 text-left"
             :data-service="service.id"
           >
             <span
@@ -165,7 +164,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <p class="mt-8 flex items-center gap-2 text-xs text-muted">
+      <p class="mt-10 flex items-center gap-2 text-xs text-muted">
         <AppIcon name="sparkle" :size="14" />
         {{ t('portal.services.note') }}
       </p>

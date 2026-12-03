@@ -131,7 +131,7 @@ function changeLocale(event: Event) {
     <div class="relative w-full max-w-sm">
       <div class="mb-6 flex flex-col items-center text-center">
         <span
-          class="mb-3 grid size-12 place-items-center rounded-2xl bg-[linear-gradient(135deg,#818cf8,#4f46e5)] text-white shadow-md"
+          class="brand-mark mb-3 grid size-12 place-items-center rounded-2xl text-white shadow-md"
         >
           <AppIcon name="sparkle" :size="48" :stroke-width="1.75" />
         </span>

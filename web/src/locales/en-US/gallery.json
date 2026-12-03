@@ -133,10 +133,6 @@
     "folders": "Folders",
     "allVideos": "All videos"
   },
-  "group": {
-    "byTime": "By date",
-    "byFolder": "By folder"
-  },
   "sort": {
     "title": "Sort",
     "button": "Sort: {key} ({dir})",

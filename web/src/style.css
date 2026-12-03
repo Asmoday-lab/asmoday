@@ -17,6 +17,9 @@
   --border-color: rgba(255, 255, 255, 0.08);
   --accent: #6366f1;
   --accent-soft: rgba(99, 102, 241, 0.14);
+  /* logo 渐变令牌：深色沿用 indigo（与 accent 同族），浅色在下方覆盖为同色系 */
+  --accent-from: #818cf8;
+  --accent-to: #4f46e5;
   /* 滑条空轨：比 --border-color 亮一档，否则细轨在深色底上几乎看不见 */
   --range-track: rgba(255, 255, 255, 0.16);
   --scrollbar: #333;
@@ -39,30 +42,44 @@
   color-scheme: dark;
 }
 
+/*
+ * 浅色主题（v4.9.75）：中性灰底 + 纯白浮起表面 + 唯一靛蓝 accent。
+ *
+ * 两次返工的根因都在这里，记下来别再踩：
+ * - 第一版整屏接近纯白（#f1f5f9 底 + #fff 面板 + 95% 白卡）→ 刺眼；
+ * - 第二版把 accent 降到 #4f46b5，但 logo 渐变仍是 #818cf8→#4f46e5，
+ *   同屏两个蓝打架；半透明卡片（rgba 白）叠在不同底色上还会产生实际色差。
+ *
+ * 正解：层次靠「灰底 / 白卡 / 细边 / 柔影」的清晰阶梯建立，不靠半透明叠色；
+ * accent 全局唯一 #4f46e5，logo 渐变也走同一组令牌（--accent-from/to）。
+ */
 [data-theme='light'] {
-  --bg-base: #f1f5f9;
+  --bg-base: #f4f4f6;
   --bg-panel: #ffffff;
-  --bg-elevated: #e9eef5;
-  --bg-card: rgba(255, 255, 255, 0.7);
-  --bg-card-hover: rgba(255, 255, 255, 0.95);
-  --text-main: #0f172a;
-  /* 原来是 #64748b，小字号在浅底上偏灰；压到 slate-600 提高对比 */
-  --text-muted: #475569;
-  --border-color: rgba(15, 23, 42, 0.12);
+  --bg-elevated: #ededf1;
+  --bg-card: #ffffff;
+  --bg-card-hover: #fafafe;
+  --text-main: #1c1c22;
+  --text-muted: #62627a;
+  --border-color: rgba(28, 28, 40, 0.1);
   --accent: #4f46e5;
-  --accent-soft: rgba(79, 70, 229, 0.12);
-  --range-track: rgba(15, 23, 42, 0.14);
-  --scrollbar: #cbd5e1;
-  --shadow-soft: 0 20px 40px rgba(15, 23, 42, 0.12);
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --range-track: rgba(28, 28, 40, 0.13);
+  --scrollbar: #c8c8d2;
+  --shadow-soft: 0 12px 32px rgba(28, 28, 40, 0.1);
 
-  --tone-danger: #b91c1c;
-  --tone-warn: #a16207;
-  --tone-ok: #047857;
-  --tone-info: #0369a1;
-  --tone-video: #6d28d9;
-  --tone-audio: #047857;
+  /* logo 渐变令牌化：深浅两套都指向同一 indigo 色系，杜绝硬编码蓝色打架 */
+  --accent-from: #818cf8;
+  --accent-to: #4f46e5;
+
+  --tone-danger: #dc2626;
+  --tone-warn: #b45309;
+  --tone-ok: #059669;
+  --tone-info: #0284c7;
+  --tone-video: #7c3aed;
+  --tone-audio: #059669;
   --tone-archive: #c2410c;
-  --tone-text: #4338ca;
+  --tone-text: #4f46e5;
 
   color-scheme: light;
 }
@@ -99,6 +116,11 @@
 /* group-hover:fg-ok 的变体写法（自定义工具类不支持 Tailwind 变体前缀） */
 .group:hover .group-hover\:fg-ok {
   color: var(--tone-ok);
+}
+
+/* 品牌标识渐变：登录页 / 侧边栏 logo 共用，色值走令牌，避免同屏出现两个蓝 */
+.brand-mark {
+  background: linear-gradient(135deg, var(--accent-from), var(--accent-to));
 }
 
 /* 把运行时变量桥接成 Tailwind 工具类：bg-canvas / bg-panel / text-ink / border-line ... */
@@ -241,6 +263,10 @@ body {
 .glass-card:hover {
   background: var(--bg-card-hover);
   transform: translateY(-2px);
+}
+/* 浅色卡片是实色，毛玻璃在此无效果且边缘偶有透色，关掉省合成开销 */
+[data-theme='light'] .glass-card {
+  backdrop-filter: none;
 }
 
 /* 正在播放的音频行：三根跳动的波形条（原型 .playing-wave） */

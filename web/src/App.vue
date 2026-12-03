@@ -299,7 +299,7 @@ const playerSpace = computed(() => {
 
     <!-- 一次性密码强制改密（--init / --reset 后首登） -->
     <div v-if="mustChangePassword" class="fixed inset-0 z-[60] grid place-items-center modal-overlay bg-black/60 p-4">
-      <div class="w-full max-w-sm modal-card rounded-2xl border border-line bg-panel p-6 shadow-xl">
+      <form class="w-full max-w-sm modal-card rounded-2xl border border-line bg-panel p-6 shadow-xl" @submit.prevent="submitPasswordChange">
         <span class="mb-3 grid size-10 place-items-center rounded-full bg-amber-500/15 fg-warn">
           <AppIcon name="lock" :size="18" />
         </span>
@@ -324,13 +324,13 @@ const playerSpace = computed(() => {
         <p v-if="passwordError" class="mt-2 text-xs fg-danger">{{ passwordError }}</p>
 
         <button
+          type="submit"
           class="mt-4 w-full rounded-lg bg-accent py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
           :disabled="passwordBusy"
-          @click="submitPasswordChange"
         >
           {{ passwordBusy ? t('auth.forceChange.submitting') : t('auth.forceChange.submit') }}
         </button>
-      </div>
+      </form>
     </div>
   </div>
 </template>

@@ -1,7 +1,7 @@
 {
   "photos": {
     "folders": "文件夹",
-    "timeline": "照片时间线",
+    "timeline": "时间线",
     "empty": "这里还没有照片或视频",
     "emptyHint": "把媒体放进挂载点，或用 WebDAV 从手机同步过来",
     "albumMeta": "{count} 张 · {folder}",
@@ -132,10 +132,6 @@
   "view": {
     "folders": "文件夹",
     "allVideos": "全部影片"
-  },
-  "group": {
-    "byTime": "按时间",
-    "byFolder": "按文件夹"
   },
   "sort": {
     "title": "排序",

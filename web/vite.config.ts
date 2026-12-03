@@ -11,6 +11,8 @@ import { defineConfig } from 'vite'
  */
 const videoJsElements = new Set(['video-player', 'video-neutral-skin'])
 
+const API_TARGET = 'http://127.0.0.1:4242'
+
 // 前端产物输出到仓库根的 dist/，供 rust-embed 打包进单二进制（见设计文档 2.3 / 9.1）
 export default defineConfig({
   plugins: [
@@ -43,9 +45,19 @@ export default defineConfig({
     // 开发期把 /api 代理到 Axum，避免跨域（ws: true 供终端 WebSocket 使用）
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:4242',
+        target: API_TARGET,
         changeOrigin: true,
         ws: true,
+        // 后端 CSRF 防线比 Host 与 Origin（src/api/auth.rs::origin_matches_host）。
+        // changeOrigin 只改 Host，浏览器仍带 5173 的 Origin，Cookie 认证的写操作
+        // 会被判跨站并回 403 E_FORBIDDEN（改密首当其冲）。只在 dev 代理里把
+        // Origin/Referer 也改写成后端 host；生产构建不走 server.proxy，不受影响。
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq) => {
+            proxyReq.setHeader('origin', API_TARGET)
+            proxyReq.setHeader('referer', `${API_TARGET}/`)
+          })
+        },
       },
     },
   },

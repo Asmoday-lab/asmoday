@@ -261,31 +261,6 @@ function relativeFolder(folder: string): string {
   return current.split('/').filter(Boolean).pop() ?? folder
 }
 
-/** 按所在目录分组（影视库/音乐库的「按文件夹」分区，v3.5.5） */
-interface FolderGroup {
-  key: string
-  label: string
-  items: MediaItem[]
-}
-function groupByFolder(list: MediaItem[]): FolderGroup[] {
-  const map = new Map<string, FolderGroup>()
-  for (const item of list) {
-    const key = item.folder || '/'
-    let group = map.get(key)
-    if (!group) {
-      group = { key, label: relativeFolder(key), items: [] }
-      map.set(key, group)
-    }
-    group.items.push(item)
-  }
-  // 根目录排最前，其余按目录名排序
-  const rootLabel = t('gallery.photos.rootFolder')
-  return [...map.values()].sort((a, b) => {
-    if (a.label === rootLabel) return -1
-    if (b.label === rootLabel) return 1
-    return a.label.localeCompare(b.label, 'zh-Hans-CN')
-  })
-}
 // ---------------- 音乐库三视图（v4.9.5） ----------------
 //
 // 以前这里只有一个按文件夹分组的平表，连「有哪些专辑 / 哪位艺术家」都看不出来。
@@ -463,48 +438,17 @@ function groupByDay(list: MediaItem[]): MediaGroup[] {
   return [...groups.values()]
 }
 
-/** 排序串 → 维度（`name_desc` → `name`） */
-function sortKeyOf(value: SortValue): SortKey {
-  return value.split('_')[0] as SortKey
-}
+/**
+ * 时间线分组：始终按天，按文件夹浏览交给平级的「文件夹」视图。
+ * 时间线不提供排序切换，所以不会再退化成按名称/体积的扁平网格。
+ */
+const timelineGroups = computed<MediaGroup[]>(() => groupByDay(photoItems.value))
 
 /**
- * 时间线分组。
- *
- * 只有「按时间」排序时才有「按天分段」可言：换成名称或体积之后，同一天的照片会被
- * 别的天的文件插进来，日期头就成了谎话。这时退化成一块普通网格（不显示日期头），
- * 年份刻度尺也跟着收起来 —— Immich 换排序之后也是这个行为。
+ * 影视「全部影片」始终是按天分组的时间线；按目录浏览交给平级的「文件夹」视图。
+ * 不再提供流内分组切换，否则与顶层视图语义重复（同照片时间线的收敛口径）。
  */
-const timelineGroups = computed<MediaGroup[]>(() => {
-  if (photoGroup.value === 'folder') {
-    return groupByFolder(photoItems.value).map((group) => ({
-      key: group.key,
-      label: group.label,
-      year: null,
-      items: group.items,
-    }))
-  }
-  if (sortKeyOf(gridSort.value) !== 'mtime') {
-    return [{ key: 'flat', label: '', year: null, items: photoItems.value }]
-  }
-  return groupByDay(photoItems.value)
-})
-
-/** 影视「全部影片」媒体流的分组（v4.6.16）：按天 / 按文件夹 */
-const cinemaVideoGroups = computed<MediaGroup[]>(() => {
-  if (cinemaGroup.value === 'folder') {
-    return groupByFolder(videos.value).map((group) => ({
-      key: group.key,
-      label: group.label,
-      year: null,
-      items: group.items,
-    }))
-  }
-  if (sortKeyOf(gridSort.value) !== 'mtime') {
-    return [{ key: 'flat', label: '', year: null, items: videos.value }]
-  }
-  return groupByDay(videos.value)
-})
+const cinemaVideoGroups = computed<MediaGroup[]>(() => groupByDay(videos.value))
 
 // ---------------- 照片库双视图（设计文档 3.4.3） ----------------
 //
@@ -604,6 +548,17 @@ const albumHasMore = ref(false)
 const albumCoverFailed = ref(new Set<string>())
 
 /**
+ * 主媒体流的排序：照片时间线与影视「全部影片」都是按天时间线，恒为最近在前
+ * （都不给排序按钮）；册内网格 / 文件夹视图仍沿用各自的 gridSort / folderSort 偏好。
+ */
+function streamSort(): SortValue {
+  const timeline =
+    (tab.value === 'photos' && photoView.value === 'timeline' && !activeAlbum.value) ||
+    (tab.value === 'cinema' && cinemaView.value === 'videos')
+  return timeline ? 'mtime_desc' : gridSort.value
+}
+
+/**
  * 正在加载时又来的请求：记下它带没带 refresh，等这一轮结束按原样重跑。
  * 以前直接丢弃，工具栏「重新扫描」会白点一次（而重扫恰恰是最需要它生效的那次）。
  */
@@ -676,12 +631,8 @@ function setPhotoView(view: PhotoView) {
 // 实际用下来这套下钻很别扭：面包屑 + 每层把「当前目录自己」也画成一张卡片、
 // 点击后整页换一批内容，用户要的只是「文件夹堆在一起」（v4.6.18 反馈）。
 // 现在铺法只有一种：全库文件夹一面墙，按目录路径升序（同父目录相邻），
-// 点卡片进册。剩下可选的只有媒体流的分组维度：
-// - 时间线：按时间（默认）/ 按文件夹；
-// - 全部影片：按文件夹（默认）/ 按时间。
-// 偏好记 localStorage，刷新后保持。
-
-type GroupBy = 'time' | 'folder'
+// 点卡片进册。媒体流固定按天时间线（照片「时间线」/ 影视「全部影片」），
+// 不再提供流内分组切换——按目录浏览交给平级的「文件夹」视图。
 
 function persisted<T extends string>(key: string, allowed: readonly T[], fallback: T) {
   const saved = localStorage.getItem(key) as T | null
@@ -694,11 +645,6 @@ const cinemaView = persisted<'folders' | 'videos'>(
   ['folders', 'videos'],
   'videos',
 )
-/** 时间线的分组维度：按天（默认）/ 按文件夹 */
-const photoGroup = persisted<GroupBy>('asmoday.photos.group', ['time', 'folder'], 'time')
-/** 全部影片的分组维度：按天（默认）/ 按文件夹 */
-const cinemaGroup = persisted<GroupBy>('asmoday.cinema.group.v2', ['time', 'folder'], 'time')
-
 function setCinemaView(view: 'folders' | 'videos') {
   if (cinemaView.value === view) return
   cinemaView.value = view
@@ -707,18 +653,6 @@ function setCinemaView(view: 'folders' | 'videos') {
     closeCinemaAlbum()
     void loadCinemaAlbums()
   }
-}
-
-function setPhotoGroup(group: GroupBy) {
-  if (photoGroup.value === group) return
-  photoGroup.value = group
-  localStorage.setItem('asmoday.photos.group', group)
-}
-
-function setCinemaGroup(group: GroupBy) {
-  if (cinemaGroup.value === group) return
-  cinemaGroup.value = group
-  localStorage.setItem('asmoday.cinema.group.v2', group)
 }
 
 /** 分段开关（按时间/按文件夹、文件夹/全部影片）共用的选项与样式 */
@@ -822,21 +756,45 @@ const cinemaRows = computed(() =>
 // 照片库与影视库各一条独立滚动流，年份刻度尺共用同一个组合式函数（解构出来给模板用）
 const timelineRail = useYearRail(timelineEl, timelineGroups)
 const {
+  track: timelineRailTrack,
   years: timelineYears,
+  ticks: timelineTicks,
   active: activeYear,
+  thumbTop: timelineThumbTop,
+  dragging: timelineRailDragging,
+  dragLabel: timelineRailLabel,
   setEl: setGroupEl,
   onScroll: onTimelineScroll,
-  jump: jumpToYear,
+  onPointerDown: onTimelineRailDown,
+  onPointerMove: onTimelineRailMove,
+  onPointerUp: onTimelineRailUp,
+  onKeydown: onTimelineRailKey,
 } = timelineRail
 
 const cinemaRail = useYearRail(cinemaAllEl, cinemaVideoGroups)
 const {
+  track: cinemaRailTrack,
   years: cinemaYears,
+  ticks: cinemaTicks,
   active: cinemaActiveYear,
+  thumbTop: cinemaThumbTop,
+  dragging: cinemaRailDragging,
+  dragLabel: cinemaRailLabel,
   setEl: setCinemaGroupEl,
   onScroll: onCinemaScroll,
-  jump: jumpToCinemaYear,
+  onPointerDown: onCinemaRailDown,
+  onPointerMove: onCinemaRailMove,
+  onPointerUp: onCinemaRailUp,
+  onKeydown: onCinemaRailKey,
 } = cinemaRail
+
+// 模板 ref 用 setter 形式：vue-tsc 才能识别为已使用，且不接受 null 直接绑 :ref
+function setTimelineRailTrack(el: unknown) {
+  timelineRailTrack.value = el instanceof HTMLElement ? el : null
+}
+function setCinemaRailTrack(el: unknown) {
+  cinemaRailTrack.value = el instanceof HTMLElement ? el : null
+}
 
 // 首屏、续页、窗口缩放都会改变各组的纵向位置，重排后重新认一次当前年份
 watch([() => timelineRows.value.length, timelineWidth], () => {
@@ -1299,12 +1257,13 @@ function openPhotoTile(list: MediaItem[], index: number) {
 }
 
 /**
- * 等高行里点某一格（v4.6.19）：格子里只有条目，灯箱要的是「这一组里的第几张」。
- * 同一天/同一文件夹内顺序稳定，按路径找回序号即可，灯箱左右翻页仍在当组之内。
+ * 等高行里点某一格（v4.6.19）：分组只是视觉切段，灯箱序列取当前照片视图的
+ * 完整列表——时间线跨天/跨文件夹也能一路翻下去，不再只困在点击那一天那一组。
  */
-function openPhotoCell(group: MediaGroup, item: MediaItem) {
-  const index = group.items.findIndex((entry) => entry.path === item.path)
-  if (index >= 0) openPhotoTile(group.items, index)
+function openPhotoCell(item: MediaItem) {
+  const list = currentPhotoList()
+  const index = list.findIndex((entry) => entry.path === item.path)
+  if (index >= 0) openPhotoTile(list, index)
 }
 
 /**
@@ -1640,7 +1599,7 @@ async function load(options: { refresh?: boolean } = {}) {
   try {
     const result = await browseMedia(undefined, kind, 2, {
       limit: PAGE_SIZE,
-      sort: gridSort.value,
+      sort: streamSort(),
       refresh: options.refresh,
       // 等高行布局要真实宽高比（时间线与影视都不例外）；音乐库是列表，省下这批文件头
       dims: kind !== 'audio',
@@ -1680,7 +1639,7 @@ async function loadMoreMedia() {
   if (!hasMore.value || !cursor || loading.value || loadingMore.value) return
   // 请求时快照排序：回来时排序已换（切排序）或游标已被重拉覆盖（刷新），
   // 这页就属于旧的流，append 进去是错序数据（v4.9.13 审查修复）
-  const sort = gridSort.value
+  const sort = streamSort()
   loadingMore.value = true
   try {
     const result = await browseMedia(undefined, kind, 2, {
@@ -1690,7 +1649,7 @@ async function loadMoreMedia() {
       // 与 load() 同口径：音乐是列表，省下这批文件头（v4.9.14 审查补齐）
       dims: kind !== 'audio',
     })
-    if (sort !== gridSort.value || nextCursor.value !== cursor) return
+    if (sort !== streamSort() || nextCursor.value !== cursor) return
     appendItems(result.items)
     total.value = result.total
     counts.value = result.counts
@@ -1766,7 +1725,7 @@ function rescan() {
  */
 async function reloadTimeline() {
   nextCursor.value = null
-  const sort = gridSort.value
+  const sort = streamSort()
   const kind = loadedKind.value ?? streamKind.value
   try {
     const result = await browseMedia(undefined, kind, 2, {
@@ -1774,7 +1733,7 @@ async function reloadTimeline() {
       sort,
       dims: kind !== 'audio',
     })
-    if (sort !== gridSort.value || kind !== streamKind.value) return
+    if (sort !== streamSort() || kind !== streamKind.value) return
     items.value = []
     loadedPaths.clear()
     appendItems(result.items)
@@ -2058,20 +2017,6 @@ useEventListener(window, 'keydown', onKey)
         </button>
       </div>
 
-      <!-- 时间线分组：按时间（默认）/ 按文件夹 -->
-      <div
-        v-if="tab === 'photos' && photoView === 'timeline'"
-        class="flex items-center gap-0.5 rounded-lg border border-line p-0.5 text-xs"
-        data-testid="photos-group-switch"
-      >
-        <button :class="[SEG_CLASS, segActive(photoGroup === 'time')]" @click="setPhotoGroup('time')">
-          {{ t('gallery.group.byTime') }}
-        </button>
-        <button :class="[SEG_CLASS, segActive(photoGroup === 'folder')]" @click="setPhotoGroup('folder')">
-          {{ t('gallery.group.byFolder') }}
-        </button>
-      </div>
-
       <!-- 影视库顶层视图：全部影片媒体流（默认）/ 文件夹卡片 -->
       <div
         v-if="tab === 'cinema'"
@@ -2086,20 +2031,6 @@ useEventListener(window, 'keydown', onKey)
         </button>
       </div>
 
-      <!-- 全部影片分组（v4.6.16）：按文件夹 / 按时间 -->
-      <div
-        v-if="tab === 'cinema' && cinemaView === 'videos'"
-        class="flex items-center gap-0.5 rounded-lg border border-line p-0.5 text-xs"
-        data-testid="cinema-group-switch"
-      >
-        <button :class="[SEG_CLASS, segActive(cinemaGroup === 'folder')]" @click="setCinemaGroup('folder')">
-          {{ t('gallery.group.byFolder') }}
-        </button>
-        <button :class="[SEG_CLASS, segActive(cinemaGroup === 'time')]" @click="setCinemaGroup('time')">
-          {{ t('gallery.group.byTime') }}
-        </button>
-      </div>
-
       <!-- 排序（v4.9.0）：文件夹墙给「名称/时间/体积/条目数」，网格给「时间/名称/体积」。
            以前这里是原生 select，只有两项、没有方向、展开也没动画 -->
       <SortMenu
@@ -2109,8 +2040,9 @@ useEventListener(window, 'keydown', onKey)
         data-testid="folder-sort"
         @update:model-value="setFolderSort"
       />
+      <!-- 时间线恒为最近在前，不给排序按钮；册内网格仍可排序 -->
       <SortMenu
-        v-else-if="tab !== 'music'"
+        v-else-if="tab !== 'music' && !(tab === 'photos' && photoView === 'timeline' && !activeAlbum) && !(tab === 'cinema' && cinemaView === 'videos')"
         :model-value="gridSort"
         :keys="GRID_SORT_KEYS"
         data-testid="grid-sort"
@@ -2464,7 +2396,7 @@ useEventListener(window, 'keydown', onKey)
       <div v-else class="relative h-full min-h-0">
         <div
           ref="timelineEl"
-          class="h-full overflow-y-auto pr-1 md:pr-7"
+          class="h-full overflow-y-auto pr-6 md:pr-9"
           data-testid="photo-timeline"
           @scroll.passive="onTimelineScroll"
         >
@@ -2505,7 +2437,7 @@ useEventListener(window, 'keydown', onKey)
                     :item="cell.item"
                     :cell-width="cell.width"
                     :cell-height="cell.height"
-                    @click="openPhotoCell(block.group, cell.item)"
+                    @click="openPhotoCell(cell.item)"
                     @contextmenu.prevent="openMediaMenu($event, cell.item, 'photos')"
                     @touchstart.passive="press.start($event, { item: cell.item, context: 'photos' })"
                     @touchmove.passive="press.move"
@@ -2527,36 +2459,53 @@ useEventListener(window, 'keydown', onKey)
           </p>
         </div>
 
-        <!-- 年份刻度尺（v4.6.21）：贴右边缘的连续年份尺，滚动跟随高亮、点击跳该年 -->
+        <!-- 时间线虚拟尺标：可拖拽到任意时间，月份刻度 + 拖动日期浮层 + 滚动跟随 -->
         <aside
-          v-if="photoGroup === 'time' && sortKeyOf(gridSort) === 'mtime' && timelineYears.length > 0"
-          class="absolute top-1/2 right-1 z-20 hidden -translate-y-1/2 flex-col items-end md:flex"
-          :class="timelineYears.length > 24 ? 'gap-0' : 'gap-[3px]'"
+          v-if="timelineYears.length > 0"
+          class="absolute top-1/2 right-0.5 z-20 -translate-y-1/2"
           data-testid="timeline-years"
         >
-          <button
-            v-for="year in timelineYears"
-            :key="year"
-            type="button"
-            class="group/year flex items-center justify-end gap-1 rounded px-1 leading-none transition-colors hover:bg-elevated"
-            :class="[
-              activeYear === year ? 'font-semibold text-accent' : 'text-muted/60 hover:text-ink',
-              timelineYears.length > 24 ? 'py-px text-[9px]' : 'py-0.5 text-[10px]',
-            ]"
-            :data-year="year"
-            :title="String(year)"
-            @click="jumpToYear(year)"
+          <div
+            :ref="setTimelineRailTrack"
+            class="relative h-[70vh] max-h-[34rem] w-5 cursor-ns-resize touch-none select-none rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/50 md:w-7"
+            role="slider"
+            tabindex="0"
+            aria-label="时间线"
+            :aria-valuemin="timelineYears[timelineYears.length - 1]"
+            :aria-valuemax="timelineYears[0]"
+            :aria-valuenow="activeYear ?? undefined"
+            @pointerdown="onTimelineRailDown"
+            @pointermove="onTimelineRailMove"
+            @pointerup="onTimelineRailUp"
+            @pointercancel="onTimelineRailUp"
+            @keydown="onTimelineRailKey"
           >
-            <span
-              class="h-px transition-all"
-              :class="
-                activeYear === year
-                  ? 'w-3.5 bg-accent'
-                  : 'w-2 bg-line group-hover/year:w-3 group-hover/year:bg-muted'
-              "
+            <div class="absolute top-0 right-2 bottom-0 w-px bg-line md:right-3" />
+            <div
+              v-for="tick in timelineTicks"
+              :key="`${tick.year}-${tick.month}`"
+              class="pointer-events-none absolute right-2 flex items-center justify-end gap-1 md:right-3"
+              :style="{ top: `${tick.top}%` }"
+            >
+              <span
+                v-if="tick.showLabel"
+                class="hidden text-[9px] leading-none text-muted/70 md:block"
+                :class="activeYear === tick.year ? 'font-semibold text-accent' : ''"
+              >{{ tick.label }}</span>
+              <span class="block h-px bg-line" :class="tick.month === 1 ? 'w-3' : 'w-1.5'" />
+            </div>
+            <div
+              class="pointer-events-none absolute right-1 size-2 -translate-y-1/2 rounded-full border border-canvas bg-accent md:right-2.5"
+              :style="{ top: `${timelineThumbTop}%` }"
             />
-            {{ year }}
-          </button>
+            <div
+              v-if="timelineRailDragging"
+              class="pointer-events-none absolute right-6 z-10 -translate-y-1/2 rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
+              :style="{ top: `${timelineThumbTop}%` }"
+            >
+              {{ timelineRailLabel }}
+            </div>
+          </div>
         </aside>
       </div>
     </div>
@@ -2758,7 +2707,7 @@ useEventListener(window, 'keydown', onKey)
       <div v-else class="relative h-full min-h-0">
         <div
           ref="cinemaAllEl"
-          class="h-full overflow-y-auto px-4 py-4 pr-1 md:px-6 md:py-6 md:pr-8"
+          class="h-full overflow-y-auto px-4 py-4 pr-6 md:px-6 md:py-6 md:pr-9"
           data-testid="cinema-videos-all"
           @scroll.passive="onCinemaScroll"
         >
@@ -2834,38 +2783,53 @@ useEventListener(window, 'keydown', onKey)
           </p>
         </div>
 
-        <!-- 年份刻度尺：与照片库同一套（影视库按天分组时才出现） -->
+        <!-- 虚拟时间尺：与照片库同一套（影视「全部影片」固定按天分组） -->
         <aside
-          v-if="cinemaGroup === 'time' && sortKeyOf(gridSort) === 'mtime' && cinemaYears.length > 0"
-          class="absolute top-1/2 right-1 z-20 hidden -translate-y-1/2 flex-col items-end md:flex"
-          :class="cinemaYears.length > 24 ? 'gap-0' : 'gap-[3px]'"
+          v-if="cinemaYears.length > 0"
+          class="absolute top-1/2 right-0.5 z-20 -translate-y-1/2"
           data-testid="cinema-years"
         >
-          <button
-            v-for="year in cinemaYears"
-            :key="year"
-            type="button"
-            class="group/year flex items-center justify-end gap-1 rounded px-1 leading-none transition-colors hover:bg-elevated"
-            :class="[
-              cinemaActiveYear === year
-                ? 'font-semibold text-accent'
-                : 'text-muted/60 hover:text-ink',
-              cinemaYears.length > 24 ? 'py-px text-[9px]' : 'py-0.5 text-[10px]',
-            ]"
-            :data-year="year"
-            :title="String(year)"
-            @click="jumpToCinemaYear(year)"
+          <div
+            :ref="setCinemaRailTrack"
+            class="relative h-[70vh] max-h-[34rem] w-5 cursor-ns-resize touch-none select-none rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/50 md:w-7"
+            role="slider"
+            tabindex="0"
+            aria-label="影片时间线"
+            :aria-valuemin="cinemaYears[cinemaYears.length - 1]"
+            :aria-valuemax="cinemaYears[0]"
+            :aria-valuenow="cinemaActiveYear ?? undefined"
+            @pointerdown="onCinemaRailDown"
+            @pointermove="onCinemaRailMove"
+            @pointerup="onCinemaRailUp"
+            @pointercancel="onCinemaRailUp"
+            @keydown="onCinemaRailKey"
           >
-            <span
-              class="h-px transition-all"
-              :class="
-                cinemaActiveYear === year
-                  ? 'w-3.5 bg-accent'
-                  : 'w-2 bg-line group-hover/year:w-3 group-hover/year:bg-muted'
-              "
+            <div class="absolute top-0 right-2 bottom-0 w-px bg-line md:right-3" />
+            <div
+              v-for="tick in cinemaTicks"
+              :key="`${tick.year}-${tick.month}`"
+              class="pointer-events-none absolute right-2 flex items-center justify-end gap-1 md:right-3"
+              :style="{ top: `${tick.top}%` }"
+            >
+              <span
+                v-if="tick.showLabel"
+                class="hidden text-[9px] leading-none text-muted/70 md:block"
+                :class="cinemaActiveYear === tick.year ? 'font-semibold text-accent' : ''"
+              >{{ tick.label }}</span>
+              <span class="block h-px bg-line" :class="tick.month === 1 ? 'w-3' : 'w-1.5'" />
+            </div>
+            <div
+              class="pointer-events-none absolute right-1 size-2 -translate-y-1/2 rounded-full border border-canvas bg-accent md:right-2.5"
+              :style="{ top: `${cinemaThumbTop}%` }"
             />
-            {{ year }}
-          </button>
+            <div
+              v-if="cinemaRailDragging"
+              class="pointer-events-none absolute right-6 z-10 -translate-y-1/2 rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
+              :style="{ top: `${cinemaThumbTop}%` }"
+            >
+              {{ cinemaRailLabel }}
+            </div>
+          </div>
         </aside>
       </div>
     </div>

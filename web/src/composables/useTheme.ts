@@ -21,15 +21,21 @@ export type ResolvedTheme = 'light' | 'dark'
 const STORAGE_KEY = 'asmoday.theme'
 
 /**
- * 存储里还没有偏好时的初值。
+ * 存储里还没有偏好时的初值：永远是 `system`（跟随系统，见设计文档 8.2）。
  *
- * 首屏内联脚本已经按「localStorage → 系统偏好」画过一遍，并把结果写到
- * `<html data-theme>`；这里读它，避免「状态说 system、画面已经是 dark」的闪动。
+ * 不能读首屏内联脚本写下的 `<html data-theme>` —— 那是 **resolved 后的两态**
+ * （system + 系统浅色 → light），把它当偏好存回去会把「跟随系统」永久锁成
+ * 「浅色」，设置页也就再也不显示 system 了。首屏脚本负责无闪屏地画一遍，
+ * 这里只负责恢复用户真正存过的三态偏好；没有就是 system。
  */
 function initialMode(): ThemeMode {
-  if (typeof document !== 'undefined') {
-    const attr = document.documentElement.getAttribute('data-theme')
-    if (attr === 'light' || attr === 'dark') return attr
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const stored = localStorage.getItem(STORAGE_KEY)
+      if (stored === 'light' || stored === 'dark' || stored === 'system') return stored
+    } catch {
+      /* localStorage 不可用（隐私模式等）：退回 system */
+    }
   }
   return 'system'
 }
