@@ -13,7 +13,7 @@
 # 这也是这里能编出静态二进制、镜像能小到 ~30 MB 的原因。
 
 # ---------- 前端 ----------
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 WORKDIR /app/web
 RUN corepack enable
 # 先只拷清单：依赖层不随源码改动失效
