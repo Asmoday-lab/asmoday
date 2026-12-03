@@ -467,6 +467,10 @@ onMounted(() => {
     scrollback: 5000,
     theme: darkTheme,
     allowProposedApi: true,
+    // 最低对比度（xterm.js 默认 1 = 不干预）：agnoster / starship 这类主题会把
+    // 路径画成 SGR 30 黑字 + 蓝底，深色面板上几乎不可见。Termux 原生终端和
+    // ttyd 都会自动提亮，这里补齐同样的行为（2026-12-03 用户反馈「看不到 ~」）。
+    minimumContrastRatio: 4.5,
   })
 
   fit = new FitAddon()

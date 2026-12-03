@@ -36,3 +36,6 @@ Thumbs.db
 
 # CI 打包镜像时从 target/ 拷到上下文根的二进制（见 .github/workflows/docker.yml）
 /asmoday
+
+# 本地取证/探针/运行日志（render-test、local-run.log 等）
+/.deploy/

@@ -64,47 +64,16 @@ fn absolutize(path: &Path) -> std::path::PathBuf {
     std::path::PathBuf::from(stripped.to_string())
 }
 
-/// 终端启动环境（设计文档 3.3.5，历史记录强制隔离：极高优先级）。
+/// 历史文件曾经强制隔离到 `<data_dir>/terminal_history/`（设计文档 3.3.5，
+/// 多用户时代的隐私边界）。v20 把 schema 收口成单用户后隔离失去了对象，
+/// 而且代价是致命的：zsh-autosuggestions / PSReadLine 的灰字建议全部拿不到
+/// 真实历史，Web 终端体验比 ttyd / 原生终端差一截（2026-12-03 用户反馈）。
+/// 现在历史完全交给 shell 自己的默认位置（`~/.zsh_history`、
+/// `~/.bash_history`、PSReadLine 默认路径），与原生终端行为一致。
 ///
-/// **绝不依赖系统目录**：无论进程是否有管理员权限，一律把 shell 历史指向
-/// `<data_dir>/terminal_history/`，不再去碰 `%APPDATA%\...\PSReadLine` 或
-/// `~/.bash_history`。Windows 的 UAC / 低完整性级别令牌下，写用户目录必被拒，
-/// 那就会变成「每敲一条命令就红字一次」——所以不做探测、不做条件分支，
-/// 直接隔离，终端行为和原生完全一致，前端也无需弹任何提示。
-#[derive(Debug, Clone, Default)]
-pub struct TerminalEnv {
-    /// 隔离后的历史文件绝对路径（已展开，不依赖 shell 自己的 cwd）
-    pub history_path: Option<String>,
-}
-
-/// 准备隔离的历史目录（设计文档 3.3.5）。
-///
-/// `data_dir` 会先规范化成绝对路径：`-d data` 这类相对参数如果不展开，
-/// 注入给 PSReadLine 的 HistorySavePath 会按 **shell 自己的 cwd**（往往是
-/// 主目录）解析，历史写去一个谁都找不到的地方。
-///
-/// 目录建不出来（磁盘满 / 权限全坏）时仍然注入路径——让 shell 自己报错并
-/// 原样透传，绝不回退到系统目录。
-pub fn prepare_env(data_dir: &Path, user_id: i64) -> TerminalEnv {
-    let data_dir = absolutize(data_dir);
-    // 历史按用户分目录（v4.9.24 多用户）：同一个共享盘上每个人有自己的 shell 历史
-    let dir = data_dir
-        .join("terminal_history")
-        .join(format!("u{user_id}"));
-    let _ = std::fs::create_dir_all(&dir);
-    let file = if cfg!(windows) {
-        dir.join("ConsoleHost_history.txt")
-    } else {
-        dir.join(".bash_history")
-    };
-    TerminalEnv {
-        history_path: Some(file.to_string_lossy().into_owned()),
-    }
-}
-
 /// 删掉不再对应任何账号的终端历史目录（v4.9.29）。
 ///
-/// 目录名固定是 `u<id>`（见 `prepare_env`）。只处理 `terminal_history` **下一层**
+/// 目录名固定是 `u<id>`（隔离时代的 `prepare_env`）。只处理 `terminal_history` **下一层**
 /// 的 `u<数字>`，其余名字一律不碰——这个目录里也可能有用户自己放的东西。
 /// 只用于「账号已被物理删除」的场景，返回删掉的目录数。
 pub fn purge_orphan_history(data_dir: &Path, keep: i64) -> usize {
@@ -527,21 +496,13 @@ fn configured_args(options: &ShellOptions) -> Option<&[String]> {
     (!options.no_profile && !options.args.is_empty()).then_some(options.args.as_slice())
 }
 
-/// 组装 Windows `-Command` 的载荷（设计文档 3.3.5）。
+/// 组装 Windows `-Command` 的载荷。
 ///
-/// 顺序是硬要求：
-/// 1. `chcp 65001` **优先**：先切 UTF-8 代码页，之后所有输出（含 profile 报错）才不乱码；
-/// 2. `Set-PSReadLineOption -HistorySavePath` 把历史钉死在隔离目录，用户敲第一条
-///    命令前就生效——绝不落到 `%APPDATA%`（受限令牌下必被拒，红字会一条接一条）。
+/// `chcp 65001` 优先：先切 UTF-8 代码页，之后所有输出（含 profile 报错）才不乱码。
+/// PSReadLine 历史不再重定向——单用户收口后与原生 PowerShell 行为一致。
 #[cfg(windows)]
-fn windows_command_payload(history_path: Option<&str>) -> String {
-    let mut parts: Vec<String> = vec!["chcp.com 65001 > $null".to_string()];
-    if let Some(path) = history_path {
-        // PowerShell 单引号字符串里，' 用 '' 转义
-        let escaped = path.replace('\'', "''");
-        parts.push(format!("Set-PSReadLineOption -HistorySavePath '{escaped}'"));
-    }
-    parts.join("; ")
+fn windows_command_payload() -> String {
+    "chcp.com 65001 > $null".to_string()
 }
 
 /// 追加 shell 启动参数。
@@ -551,19 +512,14 @@ fn windows_command_payload(history_path: Option<&str>) -> String {
 /// 的初始化都写在那里，不带 `-NoExit` 的 `-Command` 会让这些环境变量全丢。
 /// `-Command` 传进去的命令不算交互输入，**不会**污染 PSReadLine 历史或屏幕输出。
 #[cfg(windows)]
-fn apply_shell_args(
-    command: &mut CommandBuilder,
-    _shell: &str,
-    options: &ShellOptions,
-    history_path: Option<&str>,
-) {
+fn apply_shell_args(command: &mut CommandBuilder, _shell: &str, options: &ShellOptions) {
     command.arg("-NoLogo");
     if options.no_profile {
         command.arg("-NoProfile");
     }
     command.arg("-NoExit");
     command.arg("-Command");
-    command.arg(windows_command_payload(history_path));
+    command.arg(windows_command_payload());
 }
 
 /// 类 Unix：默认以 **Login Shell** 启动（设计文档 3.3.5）。
@@ -572,18 +528,9 @@ fn apply_shell_args(
 /// 这些工具的初始化都藏在里面；不登录启动的 shell 会让用户觉得「终端里的环境和 SSH 里不一样」。
 /// 纯净模式（救急）则反过来：跳过 profile 与 rc，并固定用 bash 以保证 `--noprofile --norc` 有效。
 ///
-/// 历史重定向（`HISTFILE`）不在这里注入——它挪到了 `create()`，
-/// 因为 `[terminal].args` 自定义参数会整段替换这里的参数，而历史隔离必须永远生效。
-///
-/// 与 Windows 版保持相同的四参签名（调用点是平台共用的）：类 Unix 的历史走
-/// `HISTFILE` 环境变量而非命令行参数，这里收下但忽略。
+/// 与 Windows 版保持相同的三参签名（调用点是平台共用的）。
 #[cfg(not(windows))]
-fn apply_shell_args(
-    command: &mut CommandBuilder,
-    shell: &str,
-    options: &ShellOptions,
-    _history_path: Option<&str>,
-) {
+fn apply_shell_args(command: &mut CommandBuilder, shell: &str, options: &ShellOptions) {
     let name = Path::new(shell)
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
@@ -657,14 +604,12 @@ impl TerminalManager {
     ///
     /// 超过 [`TerminalManager::max_sessions`]（`[terminal].max_sessions`）时先回收
     /// 已经断线（无连接）的会话，仍然超限就拒绝。
-    /// `env` 是 [`prepare_env`] 的结果：历史文件已隔离到数据目录。
     pub fn create(
         &self,
         cwd: &Path,
         cols: u16,
         rows: u16,
         options: ShellOptions,
-        env: &TerminalEnv,
         owner: i64,
     ) -> Result<Arc<Session>, String> {
         if self.len() >= self.max_sessions {
@@ -717,21 +662,14 @@ impl TerminalManager {
         // 只覆盖「终端能力」相关变量
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        // 历史隔离（设计文档 3.3.5）永远生效：放在参数替换逻辑之外，
-        // `[terminal].args` 自定义参数也拦不住它（bash/zsh 都认 HISTFILE）
-        #[cfg(not(windows))]
-        if let Some(path) = env.history_path.as_deref() {
-            command.env("HISTFILE", path);
-        }
         // `[terminal].args` 非空 → 完全替换内置参数（-l / -NoExit / -Command 载荷
-        // 都不再追加）。Windows 下 chcp 与 PSReadLine 历史重定向随 -Command 一起
-        // 失效，由使用者自己的配置负责（模板注释已说明）。
+        // 都不再追加）。Windows 下 chcp 随 -Command 一起失效，由使用者自己的配置负责。
         if let Some(args) = configured_args(&options) {
             for arg in args {
                 command.arg(arg);
             }
         } else {
-            apply_shell_args(&mut command, &shell, &options, env.history_path.as_deref());
+            apply_shell_args(&mut command, &shell, &options);
         }
 
         let child = pair
@@ -801,9 +739,7 @@ impl TerminalManager {
                 .map_err(|e| format!("启动 PTY 读取线程失败：{e}"))?;
         }
 
-        // 历史文件已强制隔离到数据目录（设计文档 3.3.5），
-        // 这里不再往终端里打任何「权限受限 / 已重定向」的横幅：前端必须静默，
-        // 终端要像原生一样顺滑。
+        // 不往终端里打任何「历史重定向 / 权限受限」横幅：终端要像原生一样顺滑。
 
         self.inner
             .lock()
@@ -930,22 +866,6 @@ mod tests {
     }
 
     #[test]
-    fn history_is_always_isolated_under_data_dir() {
-        let temp = std::env::temp_dir().join("asmoday-term-env-test");
-        let _ = std::fs::create_dir_all(&temp);
-        let env = prepare_env(&temp, 1);
-        let path = env.history_path.expect("历史路径必须总是给出（强制隔离）");
-        let normalized = path.replace('\\', "/");
-        assert!(
-            normalized.contains("/terminal_history/"),
-            "历史必须落在 data/terminal_history/：{path}"
-        );
-        // 绝不指向系统 PSReadLine 历史目录（受限令牌下必失败）
-        assert!(!normalized.to_lowercase().contains("powershell/psreadline"));
-        let _ = std::fs::remove_dir_all(&temp);
-    }
-
-    #[test]
     fn orphan_history_dirs_of_removed_accounts_are_purged() {
         let temp = std::env::temp_dir().join("asmoday-term-purge-test");
         let _ = std::fs::remove_dir_all(&temp);
@@ -974,44 +894,11 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_command_keeps_chcp_alone_when_healthy() {
-        let payload = windows_command_payload(None);
+        let payload = windows_command_payload();
         assert_eq!(payload, "chcp.com 65001 > $null");
     }
 
-    #[cfg(windows)]
-    #[test]
-    fn windows_command_chcp_first_then_history() {
-        let payload =
-            windows_command_payload(Some("C:/data/terminal_history/ConsoleHost_history.txt"));
-        // 设计文档 3.3.5：chcp 65001 优先发送
-        assert!(payload.starts_with("chcp.com 65001 > $null; "));
-        assert!(payload.contains(
-            r"Set-PSReadLineOption -HistorySavePath 'C:/data/terminal_history/ConsoleHost_history.txt'"
-        ));
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_command_escapes_single_quotes_in_path() {
-        let payload = windows_command_payload(Some(r"C:\o'brien\history.txt"));
-        assert!(payload.contains(r"'C:\o''brien\history.txt'"));
-    }
-
     #[cfg(not(windows))]
-    #[test]
-    fn unix_history_file_lands_in_data_dir() {
-        let temp = std::env::temp_dir().join("asmoday-term-unix-test");
-        let _ = std::fs::create_dir_all(&temp);
-        let env = prepare_env(&temp, 1);
-        let path = env.history_path.unwrap();
-        // v4.9.24 起历史按用户分目录：terminal_history/u<id>/.bash_history
-        assert!(
-            path.replace('\\', "/")
-                .ends_with("terminal_history/u1/.bash_history")
-        );
-        let _ = std::fs::remove_dir_all(&temp);
-    }
-
     #[cfg(windows)]
     #[test]
     fn default_shell_prefers_pwsh7_when_installed() {
@@ -1047,12 +934,7 @@ mod tests {
     #[test]
     fn windows_args_keep_noexit_and_profile() {
         let mut command = CommandBuilder::new("powershell.exe");
-        apply_shell_args(
-            &mut command,
-            "powershell.exe",
-            &ShellOptions::default(),
-            Some("C:/h.txt"),
-        );
+        apply_shell_args(&mut command, "powershell.exe", &ShellOptions::default());
         let args: Vec<String> = command
             .get_argv()
             .iter()
@@ -1071,7 +953,6 @@ mod tests {
                 no_profile: true,
                 ..Default::default()
             },
-            None,
         );
         let pure_args: Vec<String> = pure
             .get_argv()

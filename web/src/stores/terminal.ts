@@ -1,6 +1,6 @@
 import { useStorage } from '@vueuse/core'
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 export type TerminalStatus = 'connecting' | 'ready' | 'closed' | 'error'
 
@@ -37,6 +37,48 @@ export function saveSafeModeDefault(value: boolean) {
   safeModeDefault.value = value
 }
 
+/**
+ * 标签页持久化到 sessionStorage（2026-12-03 会话累积反馈）。
+ *
+ * 以前标签（含 session_id）只活在模块级 store 里：刷新页面 / 手机切后台被
+ * 系统回收后标签全丢，再进终端就是全新会话——旧会话没人认领，只能等
+ * idle_kill_seconds 兜底，「活动会话」面板里一排 0 连接的僵尸。
+ * sessionStorage 按浏览器标签页隔离（新开标签不会有串味问题），刷新后原地
+ * 重连；会话真被后端回收了也只是 attach 失败按新会话走，行为不变。
+ */
+const PERSIST_KEY = 'asmoday.terminal.tabs.v1'
+
+interface PersistedState {
+  seq: number
+  activeId: string
+  tabs: TerminalTab[]
+}
+
+function loadPersisted(): PersistedState | null {
+  try {
+    const raw = sessionStorage.getItem(PERSIST_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as PersistedState
+    if (!Array.isArray(parsed.tabs) || typeof parsed.activeId !== 'string') return null
+    // 只认合法字段形状；status 一律回到 connecting（由 Pane 的连接流程驱动）
+    const tabs = parsed.tabs
+      .filter(
+        (tab) =>
+          typeof tab?.id === 'string' &&
+          typeof tab?.cwd === 'string' &&
+          typeof tab?.noProfile === 'boolean',
+      )
+      .map((tab) => ({
+        ...tab,
+        status: 'connecting' as TerminalStatus,
+        platform: '',
+      }))
+    return { seq: Number(parsed.seq) || tabs.length, activeId: parsed.activeId, tabs }
+  } catch {
+    return null
+  }
+}
+
 function basename(path: string): string {
   if (!path) return '~'
   const parts = path.split('/').filter(Boolean)
@@ -44,11 +86,27 @@ function basename(path: string): string {
 }
 
 export const useTerminalStore = defineStore('terminal', () => {
-  const tabs = ref<TerminalTab[]>([])
-  const activeId = ref('')
-  let seq = 0
+  const restored = loadPersisted()
+  const tabs = ref<TerminalTab[]>(restored?.tabs ?? [])
+  const activeId = ref(restored?.activeId ?? '')
+  let seq = restored?.seq ?? 0
 
   const active = computed(() => tabs.value.find((tab) => tab.id === activeId.value) ?? null)
+
+  watch(
+    [tabs, activeId],
+    () => {
+      try {
+        sessionStorage.setItem(
+          PERSIST_KEY,
+          JSON.stringify({ seq, activeId: activeId.value, tabs: tabs.value }),
+        )
+      } catch {
+        /* 隐私模式 / 配额满：持久化失败不影响使用 */
+      }
+    },
+    { deep: true },
+  )
 
   function openTab(cwd: string, title?: string) {
     const id = `tab-${++seq}`

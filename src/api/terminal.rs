@@ -198,15 +198,9 @@ pub async fn ws_handler(
         args: args_override,
     };
 
-    // 历史记录强制隔离（设计文档 3.3.5）：不做探测、不做条件分支，
-    // 一律把 shell 历史钉在 <data>/terminal_history/u<user_id>/，绝不碰 %APPDATA% / ~。
-    // 多用户后（v4.9.24）再按用户分一层，同一台机器上各人的历史互不可见。
-    // 权限受限与重定向本身不提示（前端必须静默），warning 只保留目录落点变化。
-    let env = crate::core::terminal::prepare_env(&state.data_dir, user.id);
-
     ws.on_upgrade(move |socket| {
         handle_socket(
-            socket, state, user.id, cwd, cols, rows, session_id, options, env, warning,
+            socket, state, user.id, cwd, cols, rows, session_id, options, warning,
         )
     })
 }
@@ -270,7 +264,6 @@ async fn handle_socket(
     rows: u16,
     session_id: Option<String>,
     options: crate::core::terminal::ShellOptions,
-    env: crate::core::terminal::TerminalEnv,
     warning: Option<String>,
 ) {
     let manager = state.terminals.clone();
@@ -284,7 +277,7 @@ async fn handle_socket(
     let reconnected = existing.is_some();
     let session = match existing {
         Some(session) => session,
-        None => match manager.create(&cwd, cols, rows, options, &env, owner) {
+        None => match manager.create(&cwd, cols, rows, options, owner) {
             Ok(session) => {
                 // 新建会话的计数从 0 起，首个连接自己登记
                 session.client_join();
