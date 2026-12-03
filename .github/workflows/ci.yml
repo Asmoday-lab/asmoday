@@ -1,7 +1,8 @@
 name: CI
 
-# 后端门禁：release.yml 只做交叉编译 build（musl/msvc target 无法在 runner 上直接运行），
-# 从未跑过 cargo test —— 这意味着任何单元测试（包括端口占用回归）在 CI 里形同虚设。
+# 门禁流水线：后端真正跑 fmt / clippy / test（release/preview 只做交叉编译，
+# musl/msvc target 无法在 runner 上直接运行，从不跑测试）；前端跑 vue-tsc +
+# 构建（rust-embed 内嵌 dist，前端坏了发出来就是白屏包）。
 # 本工作流在 Linux 宿主 target 上真正执行 fmt / clippy / test，
 # 让 #[cfg(unix)] 的 socket option 回归测试也能跑到（Termux 端口误报复盘，2026-11-20）。
 on:
@@ -43,3 +44,29 @@ jobs:
 
       - name: Test
         run: cargo test --all-targets
+
+  frontend:
+    name: Frontend checks (vue-tsc + build)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        run: pnpm exec vue-tsc --noEmit
+
+      - name: Build
+        run: pnpm run build

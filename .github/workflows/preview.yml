@@ -1,0 +1,86 @@
+name: preview
+
+# 预览版流水线：main 每次推送（或手动触发）都构建三平台产物，滚动更新到一个
+# 固定的 `preview` 预发布 Release。想试最新改动直接下预览包，不用本地编译；
+# 正式发版仍走 v* tag 的 release.yml，两者互不干扰。
+#
+# 同一时间只允许一个预览构建（concurrency）：连续推送时旧的直接取消，省排队。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preview
+  cancel-in-progress: true
+
+jobs:
+  binaries:
+    uses: ./.github/workflows/build-binaries.yml
+    permissions:
+      contents: read
+
+  publish:
+    needs: binaries
+    # 构建整体成功才发布：一个目标挂了就更新半套产物，下到的是缺件版本
+    if: ${{ always() && needs.binaries.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout for commit info
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+
+      - name: Select preview assets
+        run: |
+          mkdir -p final_release
+          cp dist/x86_64-pc-windows-msvc/asmoday-x86_64-pc-windows-msvc.zip final_release/ || true
+          cp dist/x86_64-unknown-linux-musl/asmoday-x86_64-unknown-linux-musl.tar.gz final_release/ || true
+          cp dist/aarch64-unknown-linux-musl/asmoday-aarch64-unknown-linux-musl.tar.gz final_release/ || true
+
+          if [ -z "$(ls -A final_release)" ]; then
+            echo "Error: 没有找到任何有效的构建产物！"
+            exit 1
+          fi
+          ls -la final_release/
+
+      # 滚动更新：删掉旧 preview release 连同旧 tag，再以当前 commit 重建。
+      # 首次运行没有旧 release，删除失败属预期，用 || true 吞掉。
+      # tag 永远指向 main 最新 commit，下载页的「源码」链接不会说谎。
+      - name: Refresh rolling preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT="${SHA::7}"
+          SUBJECT="$(git log -1 --pretty=%s)"
+          DATE="$(date -u +%Y-%m-%d)"
+          BODY=$(cat <<EOF
+          预览版（滚动更新，非正式发布）：\`main\` 分支最新提交 \`${SHORT}\`。
+
+          - 提交：${SUBJECT}
+          - 构建时间：${DATE}（UTC）
+          - 版本号取自 Cargo.toml（预览期间不随发版规则推进）
+
+          正式版本请看带 \`v*\` tag 的 Release。预览包未经完整发版验证，只建议
+          尝鲜与验证修复，不建议作为长期部署。
+          EOF
+          )
+          printf '%s' "$BODY" > preview_body.md
+
+          gh release delete preview --cleanup-tag -y 2>/dev/null || true
+          gh release create preview final_release/* \
+            --target "$SHA" \
+            --title "预览版 ${SHORT}（${DATE}）" \
+            --notes-file preview_body.md \
+            --prerelease

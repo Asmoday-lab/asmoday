@@ -49,6 +49,9 @@ Asmoday 是一个轻量的自托管面板，把**文件管理**、**Web 终端**
 | Linux x64 | `asmoday-x86_64-unknown-linux-musl.tar.gz` |
 | Linux arm64 | `asmoday-aarch64-unknown-linux-musl.tar.gz` |
 
+想尝鲜不必等发版：[预览版](https://github.com/Asmoday-lab/asmoday/releases/tag/preview)
+随 `main` 每次推送自动构建（同为三平台），是滚动覆盖的预发布，仅供尝鲜与验证修复。
+
 ```bash
 # Linux / macOS
 tar -xzf asmoday-*.tar.gz && chmod +x asmoday

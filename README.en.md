@@ -49,6 +49,12 @@ Grab the archive for your platform from [Releases](https://github.com/Asmoday-la
 | Linux x64 | `asmoday-x86_64-unknown-linux-musl.tar.gz` |
 | Linux arm64 | `asmoday-aarch64-unknown-linux-musl.tar.gz` |
 
+No need to wait for a release to try the latest changes: the
+[preview build](https://github.com/Asmoday-lab/asmoday/releases/tag/preview) is
+rebuilt automatically on every push to `main` (same three platforms) and
+published as a rolling prerelease — for trying things out and verifying fixes,
+not for long-term deployment.
+
 ```bash
 # Linux / macOS
 tar -xzf asmoday-*.tar.gz && chmod +x asmoday

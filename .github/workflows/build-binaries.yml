@@ -1,0 +1,162 @@
+name: build-binaries
+
+# 可复用的二进制构建流水线：前端产物一次构建，三平台（win-msvc / x86_64-musl /
+# aarch64-musl）交叉编译后打包上传 artifact。release 与 preview 两条流水线共用，
+# 构建逻辑只维护这一份。
+#
+# 不再构建 macOS：macos-13 的队列常年缺货，两个 mac job 一卡住，整个矩阵就一直
+# 停在 in_progress，后面 needs: build 的发布 job 永远等不到 —— 表现是
+# 「tag 打了、Actions 绿着，但 Releases 里啥也没有」。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  APP_NAME: asmoday
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # ==========================================
+  # Job 1: 独立构建前端产物（只跑一次，三个目标共用）
+  # ==========================================
+  prepare-frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Build frontend
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          # 你的 Vite 输出在项目根目录的 dist
+          path: dist
+          # 前端一定有产物；空的说明 build 静默失败了，早点炸掉好过发个白屏包
+          if-no-files-found: error
+          retention-days: 3
+
+  # ==========================================
+  # Job 2: 多平台后端构建与打包
+  # ==========================================
+  build:
+    needs: prepare-frontend
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # windows-latest 的池子会被占满：排队 15 分钟后由 GitHub 直接取消
+          # （runner 始终为空、一个 step 都没跑，不是编译失败），整个 release job
+          # 因此被 needs 跳过、连 Release 都建不出来。2022 镜像同为 VS2022 + MSVC，
+          # 产物 target 不变，换个池子更稳。
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          # 下载到项目根目录的 dist，供 rust-embed 吸收
+          path: dist
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # 每个 target 一份缓存：musl 与 msvc 的编译产物不能混着用
+          key: ${{ matrix.target }}
+
+      # Linux 环境统一使用 Zig 交叉编译
+      - name: Install Zig & cargo-zigbuild
+        if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      # mlugg/setup-zig@v1 仍是 node20 action，会触发 GitHub 的
+      # "Node.js 20 is deprecated" 警告；上游已停更，改用官方 tarball 直装。
+      - name: Install Zig
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIG_VERSION=0.13.0
+          case "$(uname -m)" in
+            x86_64)  ZIG_ARCH=x86_64 ;;
+            aarch64) ZIG_ARCH=aarch64 ;;
+            *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
+          esac
+          TAR="zig-linux-${ZIG_ARCH}-${ZIG_VERSION}.tar.xz"
+          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/${TAR}" -o "${RUNNER_TEMP}/${TAR}"
+          tar -xf "${RUNNER_TEMP}/${TAR}" -C "$RUNNER_TEMP"
+          ZIG_BIN="${RUNNER_TEMP}/zig-linux-${ZIG_ARCH}-${ZIG_VERSION}"
+          echo "$ZIG_BIN" >> "$GITHUB_PATH"
+          "$ZIG_BIN/zig" version
+
+      # --locked：Cargo.lock 必须能锁住整棵依赖树，发版当天不能被上游悄悄升版本
+      - name: Build binary (Linux)
+        if: runner.os == 'Linux'
+        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+
+      - name: Build binary (Windows)
+        if: runner.os == 'Windows'
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # 打包逻辑
+      - name: Prepare artifact (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          DIR="${APP_NAME}-${{ matrix.target }}"
+          mkdir -p "$DIR"
+          cp "target/${{ matrix.target }}/release/${APP_NAME}" "$DIR/"
+          cp README.md README.en.md LICENSE "$DIR/"
+          tar czf "${DIR}.tar.gz" "$DIR"
+
+      - name: Prepare artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $DIR = "${env:APP_NAME}-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path $DIR
+          Copy-Item "target/${{ matrix.target }}/release/${env:APP_NAME}.exe" -Destination $DIR
+          Copy-Item README.md, README.en.md, LICENSE -Destination $DIR
+          Compress-Archive -Path $DIR -DestinationPath "$DIR.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            *.tar.gz
+            *.zip
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3

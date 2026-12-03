@@ -1,25 +1,18 @@
 name: release
 
-# 打 v* tag 即发版。产物三件：Windows x64、Linux x64（musl）、Linux arm64（musl）。
+# 打 v* tag 即发版。构建逻辑抽在 build-binaries.yml（与 preview 共用），本文件只
+# 负责触发与把产物挂到 GitHub Release。
 #
 # 版本号规则（2026-12-03 起）：tag 用 `vYYYY.MM.DD-beta.N`（日期为发版当天，
 # N 为当天第几次发版，从 1 起）；Cargo 版本同步为 `YYYY.M.D-beta.N`（去掉前导零，
 # 因为 semver 数字标识符不允许前导零）。两个 tag 里同一天多次发版靠 N 区分。
 # `/api/system` 与 `/api/auth/me` 报的是 Cargo 版本，所以两者必须同步改。
-#
-# 不再构建 macOS：macos-13 的队列常年缺货，两个 mac job 一卡住，整个矩阵就一直
-# 停在 in_progress，后面 needs: build 的 release job 永远等不到 —— 表现是
-# 「tag 打了、Actions 绿着，但 Releases 里啥也没有」。
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
-
-env:
-  APP_NAME: asmoday
-  CARGO_TERM_COLOR: always
 
 # 同一个 tag 改指向后重推时，旧 run 必须让位：两个 run 并发写同一份 release，
 # 后到的产物会覆盖先到的，最后留下的是哪一份说不清。
@@ -28,156 +21,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ==========================================
-  # Job 1: 独立构建前端产物（只跑一次，三个目标共用）
-  # ==========================================
-  prepare-frontend:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 26
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
-      - name: Build frontend
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run build
-
-      - name: Upload frontend dist
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-dist
-          # 你的 Vite 输出在项目根目录的 dist
-          path: dist
-          # 前端一定有产物；空的说明 build 静默失败了，早点炸掉好过发个白屏包
-          if-no-files-found: error
-          retention-days: 3
+  binaries:
+    uses: ./.github/workflows/build-binaries.yml
+    permissions:
+      contents: read
 
   # ==========================================
-  # Job 2: 多平台后端构建与打包
-  # ==========================================
-  build:
-    needs: prepare-frontend
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # windows-latest 的池子会被占满：排队 15 分钟后由 GitHub 直接取消
-          # （runner 始终为空、一个 step 都没跑，不是编译失败），整个 release job
-          # 因此被 needs 跳过、连 Release 都建不出来。2022 镜像同为 VS2022 + MSVC，
-          # 产物 target 不变，换个池子更稳。
-          - os: windows-2022
-            target: x86_64-pc-windows-msvc
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Download frontend dist
-        uses: actions/download-artifact@v8
-        with:
-          name: frontend-dist
-          # 下载到项目根目录的 dist，供 rust-embed 吸收
-          path: dist
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # 每个 target 一份缓存：musl 与 msvc 的编译产物不能混着用
-          key: ${{ matrix.target }}
-
-      # Linux 环境统一使用 Zig 交叉编译
-      - name: Install Zig & cargo-zigbuild
-        if: runner.os == 'Linux'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-zigbuild
-
-      # mlugg/setup-zig@v1 仍是 node20 action，会触发 GitHub 的
-      # "Node.js 20 is deprecated" 警告；上游已停更，改用官方 tarball 直装。
-      - name: Install Zig
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          ZIG_VERSION=0.13.0
-          case "$(uname -m)" in
-            x86_64)  ZIG_ARCH=x86_64 ;;
-            aarch64) ZIG_ARCH=aarch64 ;;
-            *) echo "Unsupported arch: $(uname -m)" >&2; exit 1 ;;
-          esac
-          TAR="zig-linux-${ZIG_ARCH}-${ZIG_VERSION}.tar.xz"
-          curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/${TAR}" -o "${RUNNER_TEMP}/${TAR}"
-          tar -xf "${RUNNER_TEMP}/${TAR}" -C "$RUNNER_TEMP"
-          ZIG_BIN="${RUNNER_TEMP}/zig-linux-${ZIG_ARCH}-${ZIG_VERSION}"
-          echo "$ZIG_BIN" >> "$GITHUB_PATH"
-          "$ZIG_BIN/zig" version
-
-      # --locked：Cargo.lock 必须能锁住整棵依赖树，发版当天不能被上游悄悄升版本
-      - name: Build binary (Linux)
-        if: runner.os == 'Linux'
-        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
-
-      - name: Build binary (Windows)
-        if: runner.os == 'Windows'
-        run: cargo build --release --locked --target ${{ matrix.target }}
-
-      # 打包逻辑
-      - name: Prepare artifact (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          DIR="${APP_NAME}-${{ matrix.target }}"
-          mkdir -p "$DIR"
-          cp "target/${{ matrix.target }}/release/${APP_NAME}" "$DIR/"
-          cp README.md README.en.md LICENSE "$DIR/"
-          tar czf "${DIR}.tar.gz" "$DIR"
-
-      - name: Prepare artifact (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $DIR = "${env:APP_NAME}-${{ matrix.target }}"
-          New-Item -ItemType Directory -Path $DIR
-          Copy-Item "target/${{ matrix.target }}/release/${env:APP_NAME}.exe" -Destination $DIR
-          Copy-Item README.md, README.en.md, LICENSE -Destination $DIR
-          Compress-Archive -Path $DIR -DestinationPath "$DIR.zip"
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.target }}
-          path: |
-            *.tar.gz
-            *.zip
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 3
-
-  # ==========================================
-  # Job 3: 过滤产物并发布
+  # 过滤产物并发布
   # ==========================================
   release:
-    needs: build
-    # 矩阵整体成功才发版：一个目标挂了就发半套产物，用户下到的是缺件版本
-    if: ${{ always() && needs.build.result == 'success' }}
+    needs: binaries
+    # 构建整体成功才发版：一个目标挂了就发半套产物，用户下到的是缺件版本
+    if: ${{ always() && needs.binaries.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
