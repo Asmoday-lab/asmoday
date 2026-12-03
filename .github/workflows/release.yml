@@ -2,6 +2,11 @@ name: release
 
 # 打 v* tag 即发版。产物三件：Windows x64、Linux x64（musl）、Linux arm64（musl）。
 #
+# 版本号规则（2026-12-03 起）：tag 用 `vYYYY.MM.DD-beta.N`（日期为发版当天，
+# N 为当天第几次发版，从 1 起）；Cargo 版本同步为 `YYYY.M.D-beta.N`（去掉前导零，
+# 因为 semver 数字标识符不允许前导零）。两个 tag 里同一天多次发版靠 N 区分。
+# `/api/system` 与 `/api/auth/me` 报的是 Cargo 版本，所以两者必须同步改。
+#
 # 不再构建 macOS：macos-13 的队列常年缺货，两个 mac job 一卡住，整个矩阵就一直
 # 停在 in_progress，后面 needs: build 的 release job 永远等不到 —— 表现是
 # 「tag 打了、Actions 绿着，但 Releases 里啥也没有」。
@@ -238,5 +243,5 @@ jobs:
           body_path: release_body.md
           generate_release_notes: true
           overwrite_files: true
-          # v0.1.0-alpha.1 这类带预发布后缀的 tag 自动标记为 prerelease
+          # v2026.12.03-beta.1 这类带预发布后缀的 tag 自动标记为 prerelease
           prerelease: ${{ contains(github.ref_name, '-') }}

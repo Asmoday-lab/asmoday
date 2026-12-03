@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "asmoday"
-version = "0.1.0"
+version = "2026.12.3-beta.1"
 dependencies = [
  "argon2",
  "axum",

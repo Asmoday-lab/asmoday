@@ -282,6 +282,8 @@ Issues and pull requests are welcome. Before you open one:
 3. Keep UI strings in `vue-i18n` — no hardcoded Chinese or English in components;
 4. Use `type(scope): summary` commit messages, e.g. `fix(player): correct bar height`.
 
+Releases are triggered by maintainers pushing an annotated tag: `vYYYY.MM.DD-beta.N` (date of the release, N counts releases on that day from 1), with the Cargo version kept in sync as `YYYY.M.D-beta.N` (semver forbids leading zeros). For example, `v2026.12.03-beta.1` corresponds to `2026.12.3-beta.1`. Tags with `-beta` are marked as prereleases and do not overwrite the `latest` image.
+
 ## License
 
 [MIT](LICENSE) © Asmoday-lab
