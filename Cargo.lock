@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "asmoday"
-version = "2026.12.3-beta.1"
+version = "2026.12.3-beta.2"
 dependencies = [
  "argon2",
  "axum",
@@ -157,6 +157,7 @@ dependencies = [
  "http-body-util",
  "httpdate",
  "image",
+ "libc",
  "librqbit",
  "lofty",
  "mimalloc",

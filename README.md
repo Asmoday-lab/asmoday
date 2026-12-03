@@ -145,7 +145,7 @@ asmoday.example.com {
 | --- | --- |
 | `[server]` | 监听地址、端口、TLS、反向代理兼容、批量操作上限 |
 | `[auth]` | 本地登录开关、代理信任（SSO） |
-| `[system]` | 挂载点 `[[system.mounts]]`、软链接策略 |
+| `[system]` | 挂载点 `[[system.mounts]]`、软链接策略（文件管理 `follow_symlinks`、媒体库 `media_symlink_scope`） |
 | `[media]` | 缩略图缓存容量与闲置天数、FFmpeg 路径、上传大小上限、分块上传片大小 |
 | `[terminal]` | 自定义 shell / 参数、断线保活时长、并发会话数 |
 | `[log]` | 控制台与文件级别、访问日志、文本或 JSON 输出 |

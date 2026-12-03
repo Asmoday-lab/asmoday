@@ -1482,6 +1482,9 @@ fn spawn_media_indexer(state: AppState) {
                 let mount_count = mounts.len();
                 let started = Instant::now();
                 let mut scanned_total = 0usize;
+                // 后台轮询与前台浏览必须同一口径，否则两边索引会互相覆盖：
+                // 前台只跟本地链接，后台要是跟了远程，下一轮窗口命中就带出远程条目。
+                let media_links = state.config.read().await.system.media_symlink_scope;
                 for root in mounts {
                     let index = Arc::clone(&index);
                     let cache = Arc::clone(&state.dir_cache);
@@ -1493,6 +1496,7 @@ fn spawn_media_indexer(state: AppState) {
                             DEPTH,
                             api::media::SyncMode::Background,
                             Some(&cache),
+                            media_links,
                         )
                     })
                     .await;

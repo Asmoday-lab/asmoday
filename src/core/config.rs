@@ -73,6 +73,14 @@ user_header = "Remote-User"
 # [system]
 # follow_symlinks = true
 
+# Media library symlink policy: "off" ignores symlinks entirely; "local" follows
+# only those whose target lives on a local filesystem, skipping rclone / NFS /
+# SMB / sshfs mounts. Within one library a real file is indexed once: links
+# pointing back into the library are skipped (the real location is scanned
+# anyway); links to content outside the library are indexed at the link path.
+# File manager browsing is unaffected and always follows `follow_symlinks` above.
+# media_symlink_scope = "local"
+
 # External services proxied by the built-in gateway.
 # [[services]]
 # id = "grafana"
@@ -518,6 +526,24 @@ impl Default for ProxyTrustConfig {
     }
 }
 
+/// 媒体库跟随软链接的口径（`[system].media_symlink_scope`）。
+///
+/// 与 [`SystemConfig::follow_symlinks`] 是**两件事**：那个开关管的是「用户点开
+/// 一条路径时允许读到哪里」，文件管理沿用它的放宽语义（含远程）；媒体库是主动
+/// 遍历，跟随远程会把整棵网络树拖进索引，所以这里单独设一道闸。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaSymlinkScope {
+    /// 完全忽略软链接（v2026.12.03 之前的行为）
+    Off,
+    /// 只跟随目标在本机文件系统上的软链接（默认）
+    ///
+    /// rclone / NFS / SMB / sshfs / WebDAV 这类挂载会被跳过；判定逻辑见
+    /// [`crate::core::fs_kind`]。远程目录请直接配成挂载点，而不是靠链接拖进来。
+    #[default]
+    Local,
+}
+
 /// `[system]`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -530,6 +556,18 @@ pub struct SystemConfig {
     /// `false`：维持旧边界 —— 逃出即按断链处理（列表标灰、接口 403）。
     #[serde(default = "default_true")]
     pub follow_symlinks: bool,
+    /// 媒体库是否跟随软链接：`off` 完全忽略，`local`（默认）只跟随目标在本机
+    /// 文件系统上的链接。
+    ///
+    /// 不影响文件管理 —— 那里始终按 `follow_symlinks` 的口径，远程链接照样能点。
+    ///
+    /// 注意两件事：① 目标在**同一挂载点内**时读取不受影响；目标逃出挂载点时，
+    /// 读取仍受 `follow_symlinks` 约束（默认 `true` 才打得开）。② 同一座库里一份
+    /// 内容只出现一次：链接目标本来就在媒体根之内时不从链接位置收（真实位置自己
+    /// 会被扫到）；目标在库外才按链接位置收录，同一份库外内容经多条链接进来也只
+    /// 收一条。
+    #[serde(default)]
+    pub media_symlink_scope: MediaSymlinkScope,
 }
 
 impl Default for SystemConfig {
@@ -537,6 +575,7 @@ impl Default for SystemConfig {
         Self {
             mounts: Vec::new(),
             follow_symlinks: true,
+            media_symlink_scope: MediaSymlinkScope::Local,
         }
     }
 }
@@ -699,6 +738,10 @@ fn is_default_scalar(path: &str, item: &toml_edit::Item) -> bool {
         // `SystemConfig::default().follow_symlinks == true`
         "system.follow_symlinks" => {
             matches!(item, toml_edit::Item::Value(toml_edit::Value::Boolean(v)) if *v.value())
+        }
+        // `SystemConfig::default().media_symlink_scope == Local`
+        "system.media_symlink_scope" => {
+            matches!(item, toml_edit::Item::Value(toml_edit::Value::String(s)) if s.value() == "local")
         }
         _ => false,
     }
@@ -925,7 +968,15 @@ fn relocate_mount_notes(doc: &mut toml_edit::DocumentMut) {
 # Follow symlinks that point outside a mount point. Traversal stays on the link
 # path; writes never follow the final segment.
 # [system]
-# follow_symlinks = true";
+# follow_symlinks = true
+
+# Media library symlink policy: \"off\" ignores symlinks entirely; \"local\" follows
+# only those whose target lives on a local filesystem, skipping rclone / NFS /
+# SMB / sshfs mounts. Within one library a real file is indexed once: links
+# pointing back into the library are skipped (the real location is scanned
+# anyway); links to content outside the library are indexed at the link path.
+# File manager browsing is unaffected and always follows `follow_symlinks` above.
+# media_symlink_scope = \"local\"";
 
     let trailing = doc.trailing().as_str().unwrap_or_default().to_string();
     if !trailing.contains(BLOCK) {
@@ -1733,6 +1784,14 @@ max_sessions = 10
 # path; writes never follow the final segment.
 # [system]
 # follow_symlinks = true
+
+# Media library symlink policy: "off" ignores symlinks entirely; "local" follows
+# only those whose target lives on a local filesystem, skipping rclone / NFS /
+# SMB / sshfs mounts. Within one library a real file is indexed once: links
+# pointing back into the library are skipped (the real location is scanned
+# anyway); links to content outside the library are indexed at the link path.
+# File manager browsing is unaffected and always follows `follow_symlinks` above.
+# media_symlink_scope = "local"
 "#;
         let config = parsed(source);
         let text = render_preserving_comments(Some(source), &config).unwrap();

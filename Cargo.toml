@@ -1,6 +1,6 @@
 [package]
 name = "asmoday"
-version = "2026.12.3-beta.1"
+version = "2026.12.3-beta.2"
 edition = "2024"
 # 声明跟着实际工具链走（1.100）：这是二进制项目、没有下游要兼容，声明得比实际低
 # 只会掩盖版本漂移。真正用到的标准库下限仍是 1.89 的 `File::try_lock`（单实例锁靠它）。
@@ -141,9 +141,18 @@ debug = 0
 opt-level = 3
 
 # 控制台日志着色（设计文档 3.7）：经典 conhost 需要显式打开 ANSI VT 处理。
-# 仅 Windows 平台、仅 Console 两个 feature，不引入其他 Win32 面。
+# Win32_Storage_FileSystem 只给 core/fs_kind 判盘符类型用（远程 / 本地），
+# 媒体库据此决定要不要跟随软链接，不碰除此之外的 Win32 面。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_Storage_FileSystem",
+] }
+
+# macOS 的文件系统类型只能从 statfs 的 f_fstypename 拿，没有等价的纯 Rust API。
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 # 全局分配器（见 src/main.rs 的 #[global_allocator]）。
 #

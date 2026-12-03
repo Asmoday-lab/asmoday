@@ -19,6 +19,7 @@ use serde_json::json;
 
 use crate::AppState;
 use crate::api::auth::AuthUser;
+use crate::core::config::MediaSymlinkScope;
 use crate::core::ffmpeg;
 use crate::core::fs::{self, FsError};
 use crate::core::media_index::{self, MediaIndex, Scope};
@@ -738,6 +739,9 @@ pub async fn browse(
     let index = Arc::clone(&state.media_index);
     let refresh = query.refresh.unwrap_or(false);
     let want_dims = query.dims.unwrap_or(false);
+    // 媒体库的软链接口径：只跟随目标在本地文件系统上的链接（rclone / NFS /
+    // SMB 跳过）。文件管理另有 `system.follow_symlinks`，两者互不影响。
+    let links = state.config.read().await.system.media_symlink_scope;
     let outcome = tokio::task::spawn_blocking(move || -> Result<BrowsePage, String> {
         // 首选 SQLite 索引（v4.7.0）：一次扫描入库，之后分页 / 计数全走 SQL，
         // 窗口期内的请求连树都不用 stat
@@ -752,6 +756,7 @@ pub async fn browse(
             want_dims,
             refresh,
             Some(dir_cache.as_ref()),
+            links,
             &auth_store,
         ) {
             return Ok(page);
@@ -763,6 +768,7 @@ pub async fn browse(
             depth,
             Some(dir_cache.as_ref()),
             refresh,
+            links,
         );
         // 稳定排序：主键 + 展示路径兜底，保证翻页不重不漏（方向由用户选的来）
         let mut raw = raw;
@@ -828,6 +834,7 @@ fn browse_indexed(
     want_dims: bool,
     refresh: bool,
     cache: Option<&crate::core::dir_cache::DirCache>,
+    links: MediaSymlinkScope,
     auth: &crate::core::auth::AuthStore,
 ) -> Option<BrowsePage> {
     let mode = if refresh {
@@ -835,7 +842,7 @@ fn browse_indexed(
     } else {
         SyncMode::Request
     };
-    let scanned = sync_index(index, root, depth, mode, cache)?;
+    let scanned = sync_index(index, root, depth, mode, cache, links)?;
     let scope = Scope::new(&fs::normalize_display(root), depth);
     let key = cursor_key(sort, cursor);
     // 查询本身是毫秒级，先一次性取完（数据库锁只在这一小段里握着）
@@ -940,6 +947,8 @@ pub async fn albums(
     let dir_cache = Arc::clone(&state.dir_cache);
     let index = Arc::clone(&state.media_index);
     let refresh = query.refresh.unwrap_or(false);
+    // 与 browse 同一口径：媒体库只跟本地软链接
+    let links = state.config.read().await.system.media_symlink_scope;
     let outcome = tokio::task::spawn_blocking(move || {
         // 相册墙也吃索引（v4.7.0）：`GROUP BY dir` 出卡片，封面取册内最新一条。
         // 与浏览共用同一份 media_roots 窗口，所以「时间线 → 文件夹墙」不会各扫一遍
@@ -953,6 +962,7 @@ pub async fn albums(
             &wanted,
             refresh,
             Some(dir_cache.as_ref()),
+            links,
             &auth_store,
         ) {
             return page;
@@ -963,6 +973,7 @@ pub async fn albums(
             &wanted,
             Some(dir_cache.as_ref()),
             refresh,
+            links,
         );
         let total = raw.len();
         sort_albums(&mut raw, sort);
@@ -1009,6 +1020,7 @@ fn albums_indexed(
     wanted: &[&str],
     refresh: bool,
     cache: Option<&crate::core::dir_cache::DirCache>,
+    links: MediaSymlinkScope,
     auth: &crate::core::auth::AuthStore,
 ) -> Option<AlbumPage> {
     let mode = if refresh {
@@ -1016,7 +1028,7 @@ fn albums_indexed(
     } else {
         SyncMode::Request
     };
-    sync_index(index, root, depth, mode, cache)?;
+    sync_index(index, root, depth, mode, cache, links)?;
     let scope = Scope::new(&fs::normalize_display(root), depth);
     let key = album_cursor_key(sort, cursor);
     // 聚合 + 本页封面一次性取完（都是小查询），后面拼卡片时不占着数据库锁
@@ -1282,6 +1294,147 @@ fn read_dir_entries(
     Some(entries)
 }
 
+/// 一条软链接最多跟几跳：软链接链极少超过两跳，8 足够，也挡得住人为构造的死循环。
+const MAX_LINK_HOPS: usize = 8;
+
+/// 媒体库侧的软链接解析：`Some(最终目标)` 表示可以按目标处理，`None` 表示丢掉。
+///
+/// 和文件管理不同，这里**只跟随目标在本机文件系统上的链接**。媒体库是主动遍历，
+/// 跟着一条指向 rclone / NFS / SMB 的链接走，会把整棵远程树拖进索引：NAS 上单次
+/// readdir 数百毫秒、对象存储按请求计费、目标离线还会把这一轮扫描卡在超时上。
+/// 远程目录应当直接配成挂载点，而不是靠链接拖进来。
+///
+/// 逐跳解析：每一跳先 `read_link` 拿文本、词法绝对化，再交给
+/// [`crate::core::fs_kind`] 判定落在哪种文件系统上，**判定为远程就直接放弃，
+/// 不对目标发起 stat** —— 在离线的网络挂载上，那次 stat 会阻塞到超时。
+fn resolve_media_link(scope: MediaSymlinkScope, link: &Path) -> Option<PathBuf> {
+    if scope == MediaSymlinkScope::Off {
+        return None;
+    }
+    let mut current = link.to_path_buf();
+    for _ in 0..MAX_LINK_HOPS {
+        let text = std::fs::read_link(&current).ok()?;
+        let raw = if text.is_absolute() {
+            text
+        } else {
+            match current.parent() {
+                Some(parent) => parent.join(&text),
+                None => text,
+            }
+        };
+        let target = crate::core::fs_kind::lexical_absolute(&raw)?;
+        if crate::core::fs_kind::is_remote_path(&target) {
+            return None;
+        }
+        // 到这里目标已经确认在本地文件系统上，lstat 不会触网
+        let meta = std::fs::symlink_metadata(&target).ok()?;
+        if meta.file_type().is_symlink() {
+            current = target;
+            continue;
+        }
+        return Some(target);
+    }
+    None
+}
+
+/// 软链接目标被判定可跟随之后，取它的 size / mtime。
+///
+/// 链接条目本身带着的是「链接文件」的大小（一个几十字节的 inode），直接塞进索引
+/// 会让相册卡片显示错误的体积、排序也按链接文件的时间走，所以要用目标自己的元数据。
+fn link_stat(target: &Path) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(target).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|delta| delta.as_secs())
+        .unwrap_or(0);
+    Some((meta.len(), mtime))
+}
+
+/// 一次扫描内的链接归属：同一份真实内容在**一座**媒体库里只出现一次。
+///
+/// 软链接不是新文件。`~/Pictures` 和指向它的 `~/album` 是同一批照片，媒体库把它们
+/// 数成两份会让计数、相册墙、时间线全都虚高。所以按「谁的展示路径更该出现」排优先级：
+///
+/// 1. 链接目标**本来就在媒体根之内**（且按本次的深度 / 过滤规则本来就会被走到）→
+///    不跟这条链接，让真实位置自己进库；
+/// 2. 目标在根之外（外接盘、别的分区）→ 按链接位置收进来，这正是链接的用途；
+/// 3. 多条链接指向同一个根外目标 → 只留最先遇到的那条（目录另有 `seen_real` 兜底）。
+///
+/// 判定只看「目标真实位置相对媒体根的层号 + 目录过滤规则」，不依赖遍历顺序：链接
+/// 完全可能比它指向的真实目录先被 readdir 到，靠「先到先得」去重会两边都收。
+/// 代价是每个链接一次 `canonicalize`（外加一次根），不逐文件解析 —— 库内真实位置的
+/// 可见性用算术就能算出来，不必去 stat 每一个文件。
+struct LinkPolicy {
+    /// 媒体根的规范路径；拿不到（根不可读 / UNC 掉线）时退化成「不判库内」，
+    /// 链接按老口径全跟，总比整座库突然变空要好
+    root_real: Option<PathBuf>,
+    /// 媒体根的字面路径，拼「库内真实位置」做保留目录判定用
+    root_display: PathBuf,
+    /// 本次扫描的深度（根之下还能往下走几层）
+    depth: usize,
+    /// 已经由链接收进来的真实文件：两条链接指向同一文件时只留一条
+    files: std::collections::HashSet<PathBuf>,
+}
+
+impl LinkPolicy {
+    fn new(root: &Path, depth: usize) -> Self {
+        Self {
+            root_real: std::fs::canonicalize(root).ok(),
+            root_display: root.to_path_buf(),
+            depth,
+            files: std::collections::HashSet::new(),
+        }
+    }
+
+    /// 目标真实位置是不是「本来就在这次的扫描范围里」。
+    ///
+    /// `self_is_dir` 表示目标自身还要被走进去（目录）：它自己的层号必须小于深度；
+    /// 文件只要祖先目录都在范围内就够了（目录里的文件总是收的）。
+    fn already_inside(&self, real: &Path, self_is_dir: bool) -> bool {
+        let Some(root_real) = self.root_real.as_deref() else {
+            return false;
+        };
+        let Ok(rel) = real.strip_prefix(root_real) else {
+            return false;
+        };
+        let parts: Vec<&std::ffi::OsStr> = rel.iter().collect();
+        if parts.is_empty() {
+            // 目标就是媒体根本身：走树必然从它开始
+            return self_is_dir;
+        }
+        // 祖先目录的个数 = 目标自身的层号（根 = 0）
+        let ancestors = parts.len() - 1;
+        let reached = if self_is_dir {
+            ancestors < self.depth
+        } else {
+            ancestors <= self.depth
+        };
+        if !reached {
+            return false;
+        }
+        // 祖先里只要有一层是隐藏目录 / SKIP_DIRS / 保留目录，真实位置就走不到
+        let mut walked = self.root_display.clone();
+        for part in parts.iter().take(ancestors) {
+            let name = part.to_string_lossy();
+            if name.starts_with('.') || SKIP_DIRS.contains(&name.to_lowercase().as_str()) {
+                return false;
+            }
+            walked.push(*part);
+            if crate::core::reserved::is_reserved_lexical(&walked) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// 登记一条由链接带入的文件；`false` = 这份内容已经收过，丢掉这条链接
+    fn claim_file(&mut self, real: &Path) -> bool {
+        self.files.insert(real.to_path_buf())
+    }
+}
+
 /// 走一遍目录树，只做 readdir + 分类 + 一次 metadata。
 ///
 /// **没有扫描上限**：媒体库和文件管理一样，必须能看到最后一条。`counts` 统计的是
@@ -1292,15 +1445,20 @@ fn scan_raw(
     depth: usize,
     cache: Option<&crate::core::dir_cache::DirCache>,
     refresh: bool,
+    links: MediaSymlinkScope,
 ) -> (Vec<RawMedia>, usize, KindCounts) {
-    use crate::core::dir_cache::{KIND_DIR, KIND_FILE};
+    use crate::core::dir_cache::{KIND_DIR, KIND_FILE, KIND_LINK};
 
     let mut out = Vec::new();
     let mut counts = KindCounts::default();
     let mut scanned = 0usize;
-    let mut queue: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    // 第三项：这一支是不是经软链接进来的。链接子树的真实目录要单独去重，
+    // 否则 a → b → a 这种环会让扫描转不完。
+    let mut queue: Vec<(PathBuf, usize, bool)> = vec![(root.to_path_buf(), 0, false)];
+    let mut seen_real: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    let mut policy = LinkPolicy::new(root, depth);
 
-    while let Some((dir, level)) = queue.pop() {
+    while let Some((dir, level, via_link)) = queue.pop() {
         // 读不动就跳过这一支：不能把「离线/无权限」当「文件都被删了」
         let Some(entries) = read_dir_entries(&dir, cache, refresh, None) else {
             continue;
@@ -1318,7 +1476,46 @@ fn scan_raw(
             }
             let path = dir.join(&name);
 
-            if entry.kind == KIND_DIR {
+            // 软链接先解析：判定为远程（rclone / NFS / SMB …）或断链的直接丢掉，
+            // 本地的按目标类型继续走下面目录 / 文件两条分支。
+            let mut as_dir = entry.kind == KIND_DIR;
+            let mut as_file = entry.kind == KIND_FILE;
+            let mut size = entry.size;
+            let mut mtime = entry.mtime;
+            // 解析出来的真实路径：目录分支的环检测直接复用，省一次 canonicalize
+            let mut link_real: Option<PathBuf> = None;
+            if entry.kind == KIND_LINK {
+                let Some(target) = resolve_media_link(links, &path) else {
+                    continue;
+                };
+                let Ok(real) = std::fs::canonicalize(&target) else {
+                    continue;
+                };
+                let Ok(meta) = std::fs::metadata(&real) else {
+                    continue;
+                };
+                // 目标本来就在这座库里：真实位置自己会被扫到，收进来就是重复
+                if policy.already_inside(&real, meta.is_dir()) {
+                    continue;
+                }
+                if meta.is_dir() {
+                    as_dir = true;
+                    link_real = Some(real);
+                } else if meta.is_file() {
+                    if !policy.claim_file(&real) {
+                        continue;
+                    }
+                    as_file = true;
+                    if let Some((len, at)) = link_stat(&target) {
+                        size = len;
+                        mtime = at;
+                    }
+                } else {
+                    continue;
+                }
+            }
+
+            if as_dir {
                 // 应用数据目录（缩略图缓存就在里面）绝不进媒体库：
                 // 缓存里的图会被再缩略图一遍，产物写回同一目录，越扫越多。
                 if level < depth
@@ -1326,11 +1523,25 @@ fn scan_raw(
                     && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
                     && !crate::core::reserved::is_reserved_lexical(&path)
                 {
-                    queue.push((path, level + 1));
+                    let linked = via_link || entry.kind == KIND_LINK;
+                    if linked {
+                        // 只有链接可能成环：按真实目录去重，见过就整支跳过
+                        let real = match link_real {
+                            Some(real) => real,
+                            None => match std::fs::canonicalize(&path) {
+                                Ok(real) => real,
+                                Err(_) => continue,
+                            },
+                        };
+                        if !seen_real.insert(real) {
+                            continue;
+                        }
+                    }
+                    queue.push((path, level + 1, linked));
                 }
                 continue;
             }
-            if entry.kind != KIND_FILE {
+            if !as_file {
                 continue;
             }
 
@@ -1355,8 +1566,8 @@ fn scan_raw(
                 display: fs::normalize_display(&path),
                 folder: folder.clone(),
                 path,
-                size: entry.size,
-                mtime: entry.mtime,
+                size,
+                mtime,
                 kind,
                 ext,
             });
@@ -1411,6 +1622,7 @@ pub(crate) fn sync_index(
     depth: usize,
     mode: SyncMode,
     cache: Option<&crate::core::dir_cache::DirCache>,
+    links: MediaSymlinkScope,
 ) -> Option<usize> {
     let _serial = SYNC_SERIAL.lock().ok()?;
     let refresh = mode.refresh();
@@ -1443,7 +1655,7 @@ pub(crate) fn sync_index(
     let started = std::time::Instant::now();
     // 阶段 2 + 3：走树（锁外纯 IO）+ 每批两次短锁（查戳 / 写行），
     // 末尾一个短事务收尾（尾批 flush + prune + mark_synced）。
-    let outcome = walk_into_index(index, root, &scope, refresh, cache)?;
+    let outcome = walk_into_index(index, root, &scope, refresh, cache, links)?;
     crate::log_debug!(
         "media index synced: {} ({} entries, {}ms)",
         scope.root,
@@ -1462,13 +1674,14 @@ pub(crate) fn sync_index(
     Some(outcome.0)
 }
 
-/// 一批目录的读取结果：`(路径, 层号, 目录 mtime 戳, 读出的条目)`。
+/// 一批目录的读取结果：`(路径, 层号, 是否经链接进入, 目录 mtime 戳, 读出的条目)`。
 ///
 /// 最后一项为 `None` 表示这一层读不动（挂载点掉线 / 权限不足），
 /// 既不能重写它的索引行，也不能让 `prune` 把它当删除（v4.9.18）。
 type DirListing = (
     PathBuf,
     usize,
+    bool,
     Option<i64>,
     Option<Vec<crate::core::dir_cache::MediaEntry>>,
 );
@@ -1524,8 +1737,9 @@ fn walk_into_index(
     scope: &Scope,
     refresh: bool,
     cache: Option<&crate::core::dir_cache::DirCache>,
+    links: MediaSymlinkScope,
 ) -> Option<(usize, Vec<String>)> {
-    use crate::core::dir_cache::{KIND_DIR, KIND_FILE};
+    use crate::core::dir_cache::{KIND_DIR, KIND_FILE, KIND_LINK};
     use std::collections::HashMap;
 
     let depth = (scope.max_depth - scope.min_depth).max(0) as usize;
@@ -1538,7 +1752,12 @@ fn walk_into_index(
     let mut dirs = 0usize;
     let mut reused = 0usize;
     let mut io_time = std::time::Duration::ZERO;
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
+    let mut stack: Vec<(PathBuf, usize, bool)> = vec![(root.to_path_buf(), 0, false)];
+    // 经链接进入的子树按真实目录去重（环检测）：普通目录树本身无环，不必为此多付
+    // 一次 canonicalize。
+    let mut seen_real: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    // 链接目标已在库内的不重复收（口径与 scan_raw 完全一致）
+    let mut policy = LinkPolicy::new(root, depth);
     // 首次建库要写两万行。**读盘与写库必须分开**：NAS 上 readdir 一个目录 250ms，
     // 要是把 readdir 包在事务里，写锁会被持有几十秒，登录 / 上传 / 缩略图缓存
     // 全部撞 `database is locked`（v4.8.0 修的就是这个）。现在循环只做读，
@@ -1551,7 +1770,7 @@ fn walk_into_index(
 
     while !stack.is_empty() {
         let take = stack.len().min(WALK_IO);
-        let dir_batch: Vec<(PathBuf, usize)> = stack.split_off(stack.len() - take);
+        let dir_batch: Vec<(PathBuf, usize, bool)> = stack.split_off(stack.len() - take);
 
         // 第一步：并发拿目录 mtime（这一层名字集合的版本号）。
         // 以前是「遍历一个、stat 一个、再 readdir」，三个网络往返串着走；
@@ -1560,20 +1779,21 @@ fn walk_into_index(
         // `DirCache` 内部是 `Mutex<Connection>`，跨线程安全；索引连接留在调用方，
         // 因为 rusqlite 的 `Connection` 不是 `Sync`。
         let fetch_started = std::time::Instant::now();
-        let mut listings: Vec<DirListing> = run_parallel_n(dir_batch, WALK_IO, |(dir, level)| {
-            let stamp = std::fs::metadata(&dir)
-                .ok()
-                .and_then(|meta| meta.modified().ok())
-                .and_then(crate::core::dir_cache::stamp_of);
-            let entries = read_dir_entries(&dir, cache, refresh, stamp);
-            (dir, level, stamp, entries)
-        });
+        let mut listings: Vec<DirListing> =
+            run_parallel_n(dir_batch, WALK_IO, |(dir, level, via_link)| {
+                let stamp = std::fs::metadata(&dir)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(crate::core::dir_cache::stamp_of);
+                let entries = read_dir_entries(&dir, cache, refresh, stamp);
+                (dir, level, via_link, stamp, entries)
+            });
         io_time += fetch_started.elapsed();
 
         // 先算好展示串（短锁内外都要用），再拿一次短锁批量查这批目录的库里戳
         let displays: Vec<String> = listings
             .iter()
-            .map(|(dir, level, _, _)| {
+            .map(|(dir, level, _, _, _)| {
                 if *level == 0 {
                     scope.root.clone()
                 } else {
@@ -1589,7 +1809,7 @@ fn walk_into_index(
             Ok(map)
         })?;
 
-        for ((dir, level, stamp, entries), display) in listings.drain(..).zip(displays) {
+        for ((dir, level, via_link, stamp, entries), display) in listings.drain(..).zip(displays) {
             // 读不动（挂载点掉线 / 权限不足）：这一支保持原样，既不重写行、
             // 也不让 prune 把它和它的子孙当成「外部删除」（v4.9.18）
             let Some(entries) = entries else {
@@ -1614,17 +1834,72 @@ fn walk_into_index(
                 }
                 let path = dir.join(&name);
 
-                if entry.kind == KIND_DIR {
+                // 软链接：本地目标才跟，远程（rclone / NFS / SMB …）与断链一律丢掉
+                let mut as_dir = entry.kind == KIND_DIR;
+                let mut as_file = entry.kind == KIND_FILE;
+                let mut size = entry.size;
+                let mut mtime = entry.mtime;
+                // 缩略图键 / open 用真实文件；展示路径仍是链接路径
+                let mut real_path = path.clone();
+                // 解析出来的真实路径：目录分支的环检测直接复用
+                let mut link_real: Option<PathBuf> = None;
+                if entry.kind == KIND_LINK {
+                    let Some(target) = resolve_media_link(links, &path) else {
+                        continue;
+                    };
+                    let Ok(real) = std::fs::canonicalize(&target) else {
+                        continue;
+                    };
+                    let Ok(meta) = std::fs::metadata(&real) else {
+                        continue;
+                    };
+                    // 目标本来就在这座库里：真实位置自己会被扫到，收进来就是重复
+                    if policy.already_inside(&real, meta.is_dir()) {
+                        continue;
+                    }
+                    if meta.is_dir() {
+                        as_dir = true;
+                        link_real = Some(real);
+                    } else if meta.is_file() {
+                        if !policy.claim_file(&real) {
+                            continue;
+                        }
+                        as_file = true;
+                        if let Some((len, at)) = link_stat(&target) {
+                            size = len;
+                            mtime = at;
+                        }
+                        real_path = target;
+                    } else {
+                        continue;
+                    }
+                }
+
+                if as_dir {
                     if level < depth
                         && !name.starts_with('.')
                         && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
                         && !crate::core::reserved::is_reserved_lexical(&path)
                     {
-                        stack.push((path, level + 1));
+                        let linked = via_link || entry.kind == KIND_LINK;
+                        if linked {
+                            // 环检测：链接子树按真实目录去重，见过就整支跳过
+                            let real = match link_real {
+                                Some(real) => real,
+                                None => match std::fs::canonicalize(&path) {
+                                    Ok(real) => real,
+                                    Err(_) => continue,
+                                },
+                            };
+                            if !seen_real.insert(real) {
+                                continue;
+                            }
+                        }
+                        stack.push((path, level + 1, linked));
                     }
                     continue;
                 }
-                if entry.kind != KIND_FILE {
+                if !as_file {
                     continue;
                 }
                 let ext = fs::extension_of_name(&name);
@@ -1638,13 +1913,13 @@ fn walk_into_index(
                 assets.push(media_index::Asset {
                     path: fs::normalize_display(&path),
                     // 展示串是给前端用的（`//server/share`），真实串是给缩略图键和 open 用的
-                    real: path.to_string_lossy().to_string(),
+                    real: real_path.to_string_lossy().to_string(),
                     name,
                     dir: display.clone(),
                     kind: kind.to_string(),
                     ext,
-                    size: entry.size,
-                    mtime: entry.mtime,
+                    size,
+                    mtime,
                 });
             }
 
@@ -2325,8 +2600,9 @@ fn scan_albums(
     wanted: &[&str],
     cache: Option<&crate::core::dir_cache::DirCache>,
     refresh: bool,
+    links: MediaSymlinkScope,
 ) -> Vec<RawAlbum> {
-    use crate::core::dir_cache::{KIND_DIR, KIND_FILE};
+    use crate::core::dir_cache::{KIND_DIR, KIND_FILE, KIND_LINK};
 
     let mut albums: Vec<RawAlbum> = Vec::new();
 
@@ -2335,9 +2611,13 @@ fn scan_albums(
     // 第一层，点进相册也只列第一层，卡片上的条数才和看到的一致。
     //
     // 没有扫描上限：相册多到几万本也必须能翻到最后一张卡片。
-    let mut stack: Vec<(PathBuf, usize, bool)> = vec![(root.to_path_buf(), 0, true)];
+    // 第四项：这一支是不是经软链接进来的（环检测用）。
+    let mut stack: Vec<(PathBuf, usize, bool, bool)> = vec![(root.to_path_buf(), 0, true, false)];
+    let mut seen_real: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+    // 链接目标已在库内的不重复收（口径与 scan_raw / walk_into_index 完全一致）
+    let mut policy = LinkPolicy::new(root, depth);
 
-    while let Some((dir, level, is_root)) = stack.pop() {
+    while let Some((dir, level, is_root, via_link)) = stack.pop() {
         // 读不动（挂载点离线 / 权限不足）就跳过这一支，别当成空相册
         let Some(entries) = read_dir_entries(&dir, cache, refresh, None) else {
             continue;
@@ -2357,18 +2637,69 @@ fn scan_albums(
             }
             let path = dir.join(&name);
 
-            if entry.kind == KIND_DIR {
+            // 软链接：只跟本地目标（口径与 scan_raw / walk_into_index 一致）
+            let mut as_dir = entry.kind == KIND_DIR;
+            let mut as_file = entry.kind == KIND_FILE;
+            let mut size = entry.size;
+            let mut mtime = entry.mtime;
+            // 解析出来的真实路径：目录分支的环检测直接复用
+            let mut link_real: Option<PathBuf> = None;
+            if entry.kind == KIND_LINK {
+                let Some(target) = resolve_media_link(links, &path) else {
+                    continue;
+                };
+                let Ok(real) = std::fs::canonicalize(&target) else {
+                    continue;
+                };
+                let Ok(meta) = std::fs::metadata(&real) else {
+                    continue;
+                };
+                if policy.already_inside(&real, meta.is_dir()) {
+                    continue;
+                }
+                if meta.is_dir() {
+                    as_dir = true;
+                    link_real = Some(real);
+                } else if meta.is_file() {
+                    if !policy.claim_file(&real) {
+                        continue;
+                    }
+                    as_file = true;
+                    if let Some((len, at)) = link_stat(&target) {
+                        size = len;
+                        mtime = at;
+                    }
+                } else {
+                    continue;
+                }
+            }
+
+            if as_dir {
                 // 同上：数据目录不是相册
                 if level < depth
                     && !name.starts_with('.')
                     && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
                     && !crate::core::reserved::is_reserved_lexical(&path)
                 {
-                    stack.push((path, level + 1, false));
+                    let linked = via_link || entry.kind == KIND_LINK;
+                    if linked {
+                        // 环检测：链接子树按真实目录去重
+                        let real = match link_real {
+                            Some(real) => real,
+                            None => match std::fs::canonicalize(&path) {
+                                Ok(real) => real,
+                                Err(_) => continue,
+                            },
+                        };
+                        if !seen_real.insert(real) {
+                            continue;
+                        }
+                    }
+                    stack.push((path, level + 1, false, linked));
                 }
                 continue;
             }
-            if entry.kind != KIND_FILE {
+            if !as_file {
                 continue;
             }
 
@@ -2382,16 +2713,16 @@ fn scan_albums(
                 continue;
             }
             count += 1;
-            bytes += entry.size;
-            if entry.mtime > 0 && (oldest == 0 || entry.mtime < oldest) {
-                oldest = entry.mtime;
+            bytes += size;
+            if mtime > 0 && (oldest == 0 || mtime < oldest) {
+                oldest = mtime;
             }
             if newest
                 .as_ref()
-                .map(|(best, _)| entry.mtime > *best)
+                .map(|(best, _)| mtime > *best)
                 .unwrap_or(true)
             {
-                newest = Some((entry.mtime, path));
+                newest = Some((mtime, path));
             }
         }
 
@@ -2699,6 +3030,202 @@ mod tests {
             .unwrap();
     }
 
+    /// 建目录软链接。Windows 没开开发者模式时会失败，调用方直接跳过这条用例。
+    fn try_symlink_dir(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_dir(target, link).is_ok()
+        }
+    }
+
+    /// 建文件软链接（同上，失败即跳过）
+    fn try_symlink_file(target: &Path, link: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(target, link).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            std::os::windows::fs::symlink_file(target, link).is_ok()
+        }
+    }
+
+    /// 展示路径统一按 `/` 比较：Linux 本来就是 `/`，Windows 上 normalize 也会转
+    fn shown(path: &str) -> String {
+        path.replace('\\', "/")
+    }
+
+    /// 媒体库不重复收录：链接指向库内内容时只保留真实位置那一份
+    #[test]
+    fn symlink_into_library_is_not_duplicated() {
+        let root = scratch("link-inside");
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        touch(&real, "inside.jpg", 1_700_000_100);
+        if !try_symlink_dir(&real, &root.join("album"))
+            || !try_symlink_file(&real.join("inside.jpg"), &root.join("cover.jpg"))
+        {
+            eprintln!("跳过 symlink_into_library_is_not_duplicated：当前环境不允许创建软链接");
+            return;
+        }
+
+        let (raw, _, counts) = scan_raw(&root, &["image"], 2, None, true, MediaSymlinkScope::Local);
+        let displays: Vec<String> = raw.iter().map(|item| shown(&item.display)).collect();
+        // 链接目录与链接文件都被丢掉，只剩真实路径那一张
+        assert_eq!(displays.len(), 1, "{displays:?}");
+        assert!(displays[0].ends_with("/real/inside.jpg"), "{displays:?}");
+        assert_eq!(counts.image, 1);
+
+        // off 口径结果一致
+        let (raw, _, _) = scan_raw(&root, &["image"], 2, None, true, MediaSymlinkScope::Off);
+        let displays: Vec<String> = raw.iter().map(|item| shown(&item.display)).collect();
+        assert_eq!(displays.len(), 1, "{displays:?}");
+        assert!(displays[0].ends_with("/real/inside.jpg"));
+    }
+
+    /// 链接指向库外的真实内容（外接盘 / 别的分区）时照常收录，且多条链接
+    /// 指向同一份内容只收一条
+    #[test]
+    fn symlink_outside_library_is_followed_once() {
+        let tag = "link-outside";
+        let root = scratch(tag);
+        // 库外目标：与媒体根平级的另一个目录
+        let outside = std::env::temp_dir().join(format!(
+            "asmoday-media-{tag}-external-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        touch(&outside, "disk2.jpg", 1_700_000_400);
+        if !try_symlink_dir(&outside, &root.join("disk2"))
+            || !try_symlink_file(&outside.join("disk2.jpg"), &root.join("alias.jpg"))
+        {
+            eprintln!("跳过 symlink_outside_library_is_followed_once：当前环境不允许创建软链接");
+            return;
+        }
+
+        let (raw, _, counts) = scan_raw(&root, &["image"], 2, None, true, MediaSymlinkScope::Local);
+        let displays: Vec<String> = raw.iter().map(|item| shown(&item.display)).collect();
+        // 链接目录与链接文件都按链接位置收进来，且同一份 disk2.jpg 只出现一次
+        assert!(
+            displays
+                .iter()
+                .any(|item| item.ends_with("/disk2/disk2.jpg")),
+            "{displays:?}"
+        );
+        assert!(
+            displays.iter().any(|item| item.ends_with("/alias.jpg")),
+            "{displays:?}"
+        );
+        assert_eq!(counts.image, 2, "{displays:?}");
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    /// 软链接成环时扫描必须停得下来（a/back → b → a）
+    #[test]
+    fn symlink_loop_terminates() {
+        let root = scratch("link-loop");
+        let a = root.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        touch(&a, "one.jpg", 1_700_000_200);
+        let b = root.join("b");
+        if !try_symlink_dir(&a, &b) || !try_symlink_dir(&b, &a.join("back")) {
+            eprintln!("跳过 symlink_loop_terminates：当前环境不允许创建软链接");
+            return;
+        }
+
+        let (raw, _, _) = scan_raw(&root, &["image"], 6, None, true, MediaSymlinkScope::Local);
+        // 真实路径去重把环挡在 a/back 之前：只该剩下 a、b 两条路径各一张
+        assert!(raw.len() <= 4, "环没被拦住：{} 条", raw.len());
+        assert!(
+            raw.iter()
+                .any(|item| shown(&item.display).ends_with("/one.jpg"))
+        );
+    }
+
+    /// 断链不 panic、也不进库
+    #[test]
+    fn broken_symlink_is_skipped() {
+        let root = scratch("link-broken");
+        if !try_symlink_file(&root.join("missing.jpg"), &root.join("dead.jpg")) {
+            eprintln!("跳过 broken_symlink_is_skipped：当前环境不允许创建软链接");
+            return;
+        }
+        let (raw, _, counts) = scan_raw(&root, &["image"], 2, None, true, MediaSymlinkScope::Local);
+        let displays: Vec<String> = raw.iter().map(|item| shown(&item.display)).collect();
+        assert!(displays.is_empty(), "{displays:?}");
+        assert_eq!(counts.image, 0);
+    }
+
+    /// 索引路径（walk_into_index）与内存扫描同口径：库内链接去重、库外链接收录
+    #[test]
+    fn index_walk_symlink_scope_matches_memory_scan() {
+        let root = scratch("link-index");
+        let real = root.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        touch(&real, "inside.jpg", 1_700_000_300);
+        // 库外目标
+        let outside = std::env::temp_dir().join(format!(
+            "asmoday-media-link-index-external-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        touch(&outside, "disk2.jpg", 1_700_000_500);
+        if !try_symlink_dir(&real, &root.join("album"))
+            || !try_symlink_dir(&outside, &root.join("disk2"))
+        {
+            eprintln!(
+                "跳过 index_walk_symlink_scope_matches_memory_scan：当前环境不允许创建软链接"
+            );
+            return;
+        }
+
+        let (dir, index) = index_db("link-index-db");
+        let scanned = sync_index(
+            &index,
+            &root,
+            2,
+            SyncMode::Force,
+            None,
+            MediaSymlinkScope::Local,
+        )
+        .expect("索引不可用");
+        assert!(scanned > 0);
+
+        let rows = index
+            .with_conn(|conn| {
+                let mut stmt = conn.prepare("SELECT path, real FROM media_assets ORDER BY path")?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap();
+        // 库内链接（album）不进索引：只有真实路径一条
+        assert!(
+            !rows
+                .iter()
+                .any(|(path, _)| shown(path).ends_with("/album/inside.jpg")),
+            "库内链接不该重复进索引：{rows:?}"
+        );
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        // 库外链接（disk2）按链接位置收录，real 指向真实文件
+        let linked = rows
+            .iter()
+            .find(|(path, _)| shown(path).ends_with("/disk2/disk2.jpg"))
+            .unwrap_or_else(|| panic!("库外链接没进索引：{rows:?}"));
+        assert!(shown(&linked.1).ends_with("disk2.jpg"), "{linked:?}");
+        drop(dir);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
     #[test]
     fn scan_has_no_upper_limit_and_counts_every_kind() {
         let root = scratch("count");
@@ -2709,7 +3236,8 @@ mod tests {
         touch(&root, "clip.mp4", 1_700_000_000);
         touch(&root, "song.mp3", 1_700_000_000);
 
-        let (raw, _scanned, counts) = scan_raw(&root, &["image"], 0, None, false);
+        let (raw, _scanned, counts) =
+            scan_raw(&root, &["image"], 0, None, false, MediaSymlinkScope::Local);
         assert_eq!(raw.len(), 5000, "旧实现到 4000 就截断，现在必须全都在");
         // counts 统计全部媒体文件，与 wanted 无关
         assert_eq!(counts.image, 5000);
@@ -2771,7 +3299,7 @@ mod tests {
             touch(&root, &format!("p{index:02}.jpg"), 1_700_000_000 + index);
         }
 
-        let (mut raw, _, _) = scan_raw(&root, &["image"], 0, None, false);
+        let (mut raw, _, _) = scan_raw(&root, &["image"], 0, None, false, MediaSymlinkScope::Local);
         sort_media(&mut raw, NEWEST);
         let expected: Vec<String> = raw.iter().map(|item| item.display.clone()).collect();
         // 新的在前
@@ -2815,7 +3343,7 @@ mod tests {
         for index in 0..9u64 {
             touch(&root, &format!("same{index}.jpg"), 1_700_000_000);
         }
-        let (mut raw, _, _) = scan_raw(&root, &["image"], 0, None, false);
+        let (mut raw, _, _) = scan_raw(&root, &["image"], 0, None, false, MediaSymlinkScope::Local);
         sort_media(&mut raw, NEWEST);
 
         let mut seen = Vec::new();
@@ -2874,7 +3402,7 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         touch(&data, "cache.jpg", 1_700_000_009);
 
-        let mut raw = scan_albums(&root, 3, &["image"], None, false);
+        let mut raw = scan_albums(&root, 3, &["image"], None, false, MediaSymlinkScope::Local);
         sort_albums(&mut raw, NEWEST);
         assert_eq!(raw.len(), 3, "只该有 a/b/c 三本，空目录与数据目录都不算");
 
@@ -2909,7 +3437,7 @@ mod tests {
             touch(&dir, "1.jpg", 1_700_000_000);
         }
 
-        let mut raw = scan_albums(&root, 3, &["image"], None, false);
+        let mut raw = scan_albums(&root, 3, &["image"], None, false, MediaSymlinkScope::Local);
         let by_name = media_index::Sort::new(media_index::SortKey::Name, media_index::SortDir::Asc);
         sort_albums(&mut raw, by_name);
         let names: Vec<&str> = raw.iter().map(|item| item.name.as_str()).collect();
@@ -2956,7 +3484,14 @@ mod tests {
         let cache = dir_cache::test_cache(&db_dir);
 
         let snapshot = |refresh: bool| {
-            let (mut raw, _, _) = scan_raw(&root, &["image"], 0, Some(&cache), refresh);
+            let (mut raw, _, _) = scan_raw(
+                &root,
+                &["image"],
+                0,
+                Some(&cache),
+                refresh,
+                MediaSymlinkScope::Local,
+            );
             raw.sort_by(|a, b| a.name.cmp(&b.name));
             raw.iter()
                 .map(|item| (item.name.clone(), item.size, item.mtime))
@@ -3029,7 +3564,15 @@ mod tests {
         let (db_dir, index) = index_db("thumb-purge-sync");
         let index = index.with_thumb_cache(cache.clone());
 
-        sync_index(&index, &root, 1, SyncMode::Force, None).expect("索引不可用");
+        sync_index(
+            &index,
+            &root,
+            1,
+            SyncMode::Force,
+            None,
+            MediaSymlinkScope::Local,
+        )
+        .expect("索引不可用");
 
         // 手工造两个缓存单元：路径口径必须与扫描写进索引的展示串一致
         let gone_unit = crate::core::thumbnail::unit_dir(&cache, &root.join("gone.jpg"));
@@ -3040,7 +3583,15 @@ mod tests {
 
         // 外部删掉一个文件，再强制重扫（Force 不受目录快照窗口影响）
         std::fs::remove_file(root.join("gone.jpg")).unwrap();
-        sync_index(&index, &root, 1, SyncMode::Force, None).expect("索引不可用");
+        sync_index(
+            &index,
+            &root,
+            1,
+            SyncMode::Force,
+            None,
+            MediaSymlinkScope::Local,
+        )
+        .expect("索引不可用");
 
         assert!(!gone_unit.exists(), "外部删除的条目必须回收缓存单元");
         assert!(keep_unit.exists(), "还在的条目不能误删");
@@ -3079,7 +3630,15 @@ mod tests {
 
         let (db_dir, index) = index_db("parity");
         // 深度 1：根 + sub，两层的媒体都进索引；系统垃圾与 svg 不进
-        let scanned = sync_index(&index, &root, 1, SyncMode::Request, None).expect("索引不可用");
+        let scanned = sync_index(
+            &index,
+            &root,
+            1,
+            SyncMode::Request,
+            None,
+            MediaSymlinkScope::Local,
+        )
+        .expect("索引不可用");
         assert!(scanned >= 11, "至少要读到根与 sub 两层的条目");
 
         let scope = Scope::new(&fs::normalize_display(&root), 1);
@@ -3091,7 +3650,14 @@ mod tests {
         assert!(!more);
 
         let indexed: Vec<String> = assets.iter().map(|asset| asset.path.clone()).collect();
-        let (mut raw, _, _) = scan_raw(&root, &["image", "video"], 1, None, true);
+        let (mut raw, _, _) = scan_raw(
+            &root,
+            &["image", "video"],
+            1,
+            None,
+            true,
+            MediaSymlinkScope::Local,
+        );
         sort_media(&mut raw, NEWEST);
         let expected: Vec<String> = raw.iter().map(|item| item.display.clone()).collect();
         assert_eq!(indexed, expected, "顺序与内存扫描必须完全一致");
@@ -3113,16 +3679,41 @@ mod tests {
         let (db_dir, index) = index_db("window");
 
         assert!(
-            sync_index(&index, &root, 1, SyncMode::Request, None).unwrap() > 0,
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Request,
+                None,
+                MediaSymlinkScope::Local
+            )
+            .unwrap()
+                > 0,
             "第一次要真扫"
         );
         assert_eq!(
-            sync_index(&index, &root, 1, SyncMode::Request, None),
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Request,
+                None,
+                MediaSymlinkScope::Local
+            ),
             Some(0),
             "窗口期内必须一个目录都不碰"
         );
         assert!(
-            sync_index(&index, &root, 1, SyncMode::Force, None).unwrap() > 0,
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Force,
+                None,
+                MediaSymlinkScope::Local
+            )
+            .unwrap()
+                > 0,
             "refresh 必须穿透窗口"
         );
 
@@ -3141,7 +3732,18 @@ mod tests {
         touch(&root, "b.mp4", 1_700_000_100);
         let (db_dir, index) = index_db("bg-sync");
 
-        assert!(sync_index(&index, &root, 1, SyncMode::Request, None).unwrap() > 0);
+        assert!(
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Request,
+                None,
+                MediaSymlinkScope::Local
+            )
+            .unwrap()
+                > 0
+        );
         // 记下隐式 rowid：replace_dir 是「先删后插」，重写就会换一批新 rowid
         let ids_before: Vec<i64> = index
             .with_conn(|conn| {
@@ -3153,12 +3755,28 @@ mod tests {
 
         // 请求模式：窗口内一步不动
         assert_eq!(
-            sync_index(&index, &root, 1, SyncMode::Request, None),
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Request,
+                None,
+                MediaSymlinkScope::Local
+            ),
             Some(0)
         );
         // 后台模式：照样走树（返回条目数 > 0），但戳没变 → 一行都不重写
         assert!(
-            sync_index(&index, &root, 1, SyncMode::Background, None).unwrap() > 0,
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Background,
+                None,
+                MediaSymlinkScope::Local
+            )
+            .unwrap()
+                > 0,
             "后台轮询必须绕过窗口"
         );
         let ids_after: Vec<i64> = index
@@ -3172,7 +3790,18 @@ mod tests {
 
         // 目录里多一个文件 → 下一轮后台必须把它收进来
         touch(&root, "c.jpg", 1_700_000_200);
-        assert!(sync_index(&index, &root, 1, SyncMode::Background, None).unwrap() > 0);
+        assert!(
+            sync_index(
+                &index,
+                &root,
+                1,
+                SyncMode::Background,
+                None,
+                MediaSymlinkScope::Local
+            )
+            .unwrap()
+                > 0
+        );
         let total = index
             .with_conn(|conn| {
                 media_index::totals(conn, &Scope::new(&fs::normalize_display(&root), 1))

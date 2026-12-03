@@ -10,6 +10,7 @@ pub mod dir_cache;
 pub mod download;
 pub mod ffmpeg;
 pub mod fs;
+pub mod fs_kind;
 pub mod fs_ops;
 pub mod instance_lock;
 pub mod junk;
