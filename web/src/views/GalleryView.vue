@@ -753,40 +753,67 @@ const cinemaRows = computed(() =>
   })),
 )
 
-// 照片库与影视库各一条独立滚动流，年份刻度尺共用同一个组合式函数（解构出来给模板用）
-const timelineRail = useYearRail(timelineEl, timelineGroups)
+// 尺子浮层的月份名跟语言走：zh「2025年3月」、en「March 2025」，与 Immich 一致
+const railMonthFormat = computed(() =>
+  new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long' }),
+)
+const railMonthTitle = (year: number, month: number) =>
+  railMonthFormat.value.format(new Date(year, month - 1, 1))
+
+// 照片库与影视库各一条独立滚动流，虚拟尺共用同一个组合式函数（解构出来给模板用）
+const timelineRail = useYearRail(timelineEl, timelineGroups, { monthTitle: railMonthTitle })
 const {
   track: timelineRailTrack,
-  years: timelineYears,
-  ticks: timelineTicks,
-  active: activeYear,
-  thumbTop: timelineThumbTop,
+  segments: timelineRailSegments,
+  active: timelineRailActiveYear,
+  activeTitle: timelineRailActiveTitle,
+  activeIndex: timelineRailIndex,
+  indicatorTop: timelineRailIndicatorTop,
   dragging: timelineRailDragging,
-  dragLabel: timelineRailLabel,
+  hovering: timelineRailHovering,
+  hoverY: timelineRailHoverY,
+  hoverTitle: timelineRailHoverTitle,
+  scrolling: timelineRailScrolling,
+  isCoarse: timelineRailCoarse,
   setEl: setGroupEl,
   onScroll: onTimelineScroll,
   onPointerDown: onTimelineRailDown,
   onPointerMove: onTimelineRailMove,
   onPointerUp: onTimelineRailUp,
+  onPointerLeave: onTimelineRailLeave,
   onKeydown: onTimelineRailKey,
 } = timelineRail
 
-const cinemaRail = useYearRail(cinemaAllEl, cinemaVideoGroups)
+const cinemaRail = useYearRail(cinemaAllEl, cinemaVideoGroups, { monthTitle: railMonthTitle })
 const {
   track: cinemaRailTrack,
-  years: cinemaYears,
-  ticks: cinemaTicks,
-  active: cinemaActiveYear,
-  thumbTop: cinemaThumbTop,
+  segments: cinemaRailSegments,
+  active: cinemaRailActiveYear,
+  activeTitle: cinemaRailActiveTitle,
+  activeIndex: cinemaRailIndex,
+  indicatorTop: cinemaRailIndicatorTop,
   dragging: cinemaRailDragging,
-  dragLabel: cinemaRailLabel,
+  hovering: cinemaRailHovering,
+  hoverY: cinemaRailHoverY,
+  hoverTitle: cinemaRailHoverTitle,
+  scrolling: cinemaRailScrolling,
+  isCoarse: cinemaRailCoarse,
   setEl: setCinemaGroupEl,
   onScroll: onCinemaScroll,
   onPointerDown: onCinemaRailDown,
   onPointerMove: onCinemaRailMove,
   onPointerUp: onCinemaRailUp,
+  onPointerLeave: onCinemaRailLeave,
   onKeydown: onCinemaRailKey,
 } = cinemaRail
+
+// Immich 口径：触屏设备空闲时整条尺淡出，滚动/拖拽时浮现；桌面常显
+const timelineRailVisible = computed(
+  () => !timelineRailCoarse.value || timelineRailScrolling.value || timelineRailDragging.value,
+)
+const cinemaRailVisible = computed(
+  () => !cinemaRailCoarse.value || cinemaRailScrolling.value || cinemaRailDragging.value,
+)
 
 // 模板 ref 用 setter 形式：vue-tsc 才能识别为已使用，且不接受 null 直接绑 :ref
 function setTimelineRailTrack(el: unknown) {
@@ -2459,52 +2486,64 @@ useEventListener(window, 'keydown', onKey)
           </p>
         </div>
 
-        <!-- 时间线虚拟尺标：可拖拽到任意时间，月份刻度 + 拖动日期浮层 + 滚动跟随 -->
+        <!-- 时间线虚拟尺标（Immich 口径）：按内容高度等比分月段，拖拽整屏可抓，
+             悬停/拖拽浮层跟手，滚动时指示线旁挂当前月份气泡 -->
         <aside
-          v-if="timelineYears.length > 0"
-          class="absolute top-1/2 right-0.5 z-20 -translate-y-1/2"
+          v-if="timelineRailSegments.length > 0"
+          class="absolute inset-y-0 right-0.5 z-20"
           data-testid="timeline-years"
         >
           <div
             :ref="setTimelineRailTrack"
-            class="relative h-[70vh] max-h-[34rem] w-5 cursor-ns-resize touch-none select-none rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/50 md:w-7"
+            class="relative h-full w-5 cursor-row-resize touch-none select-none outline-none transition-opacity duration-300 focus-visible:ring-1 focus-visible:ring-accent/50 md:w-11"
+            :class="timelineRailVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
             role="slider"
             tabindex="0"
             aria-label="时间线"
-            :aria-valuemin="timelineYears[timelineYears.length - 1]"
-            :aria-valuemax="timelineYears[0]"
-            :aria-valuenow="activeYear ?? undefined"
+            :aria-valuemin="1"
+            :aria-valuemax="timelineRailSegments.length"
+            :aria-valuenow="timelineRailIndex >= 0 ? timelineRailIndex + 1 : undefined"
+            :aria-valuetext="timelineRailActiveTitle"
             @pointerdown="onTimelineRailDown"
             @pointermove="onTimelineRailMove"
             @pointerup="onTimelineRailUp"
             @pointercancel="onTimelineRailUp"
+            @pointerleave="onTimelineRailLeave"
             @keydown="onTimelineRailKey"
           >
-            <div class="absolute top-0 right-2 bottom-0 w-px bg-line md:right-3" />
+            <div class="absolute top-[30px] bottom-[10px] right-2 w-px bg-line md:right-4" />
+            <template v-for="seg in timelineRailSegments" :key="seg.key">
+              <!-- 年份标签：年份交界、自下而上防挤压；当前年份高亮 -->
+              <span
+                v-if="seg.showYearLabel"
+                class="pointer-events-none absolute right-3.5 hidden -translate-y-full font-mono text-[11px] leading-none text-muted/80 md:block md:right-5"
+                :class="timelineRailActiveYear === seg.year ? 'font-semibold text-accent' : ''"
+                :style="{ top: `${seg.railTop + seg.railHeight - 1}px` }"
+              >{{ seg.year }}</span>
+              <!-- 月点：逐月一颗，太挤让位 -->
+              <span
+                v-if="seg.showDot"
+                class="pointer-events-none absolute right-1.5 size-1 -translate-y-1/2 rounded-full bg-line md:right-3"
+                :style="{ top: `${seg.railTop + seg.railHeight}px` }"
+              />
+            </template>
+            <!-- 当前位置指示线；纯滚动时在旁边挂出月份气泡 -->
             <div
-              v-for="tick in timelineTicks"
-              :key="`${tick.year}-${tick.month}`"
-              class="pointer-events-none absolute right-2 flex items-center justify-end gap-1 md:right-3"
-              :style="{ top: `${tick.top}%` }"
+              class="pointer-events-none absolute right-1 h-0.5 w-6 bg-accent md:right-3"
+              :style="{ top: `${timelineRailIndicatorTop}px` }"
             >
               <span
-                v-if="tick.showLabel"
-                class="hidden text-[9px] leading-none text-muted/70 md:block"
-                :class="activeYear === tick.year ? 'font-semibold text-accent' : ''"
-              >{{ tick.label }}</span>
-              <span class="block h-px bg-line" :class="tick.month === 1 ? 'w-3' : 'w-1.5'" />
+                v-if="timelineRailScrolling && !timelineRailHovering && !timelineRailDragging"
+                class="absolute top-1/2 right-5 -translate-y-1/2 whitespace-nowrap rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] text-ink"
+              >{{ timelineRailActiveTitle }}</span>
             </div>
+            <!-- 跟手浮层：悬停/拖拽都显示，位置跟随指针 -->
             <div
-              class="pointer-events-none absolute right-1 size-2 -translate-y-1/2 rounded-full border border-canvas bg-accent md:right-2.5"
-              :style="{ top: `${timelineThumbTop}%` }"
-            />
-            <div
-              v-if="timelineRailDragging"
-              class="pointer-events-none absolute right-6 z-10 -translate-y-1/2 rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
-              :style="{ top: `${timelineThumbTop}%` }"
-            >
-              {{ timelineRailLabel }}
-            </div>
+              v-if="(timelineRailHovering || timelineRailDragging) && timelineRailHoverTitle"
+              class="pointer-events-none absolute right-5 z-10 -translate-y-1/2 rounded border bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
+              :class="timelineRailDragging ? 'border-b-2 border-b-accent border-line' : 'border-line'"
+              :style="{ top: `${timelineRailHoverY}px` }"
+            >{{ timelineRailHoverTitle }}</div>
           </div>
         </aside>
       </div>
@@ -2785,50 +2824,57 @@ useEventListener(window, 'keydown', onKey)
 
         <!-- 虚拟时间尺：与照片库同一套（影视「全部影片」固定按天分组） -->
         <aside
-          v-if="cinemaYears.length > 0"
-          class="absolute top-1/2 right-0.5 z-20 -translate-y-1/2"
+          v-if="cinemaRailSegments.length > 0"
+          class="absolute inset-y-0 right-0.5 z-20"
           data-testid="cinema-years"
         >
           <div
             :ref="setCinemaRailTrack"
-            class="relative h-[70vh] max-h-[34rem] w-5 cursor-ns-resize touch-none select-none rounded outline-none focus-visible:ring-1 focus-visible:ring-accent/50 md:w-7"
+            class="relative h-full w-5 cursor-row-resize touch-none select-none outline-none transition-opacity duration-300 focus-visible:ring-1 focus-visible:ring-accent/50 md:w-11"
+            :class="cinemaRailVisible ? 'opacity-100' : 'pointer-events-none opacity-0'"
             role="slider"
             tabindex="0"
             aria-label="影片时间线"
-            :aria-valuemin="cinemaYears[cinemaYears.length - 1]"
-            :aria-valuemax="cinemaYears[0]"
-            :aria-valuenow="cinemaActiveYear ?? undefined"
+            :aria-valuemin="1"
+            :aria-valuemax="cinemaRailSegments.length"
+            :aria-valuenow="cinemaRailIndex >= 0 ? cinemaRailIndex + 1 : undefined"
+            :aria-valuetext="cinemaRailActiveTitle"
             @pointerdown="onCinemaRailDown"
             @pointermove="onCinemaRailMove"
             @pointerup="onCinemaRailUp"
             @pointercancel="onCinemaRailUp"
+            @pointerleave="onCinemaRailLeave"
             @keydown="onCinemaRailKey"
           >
-            <div class="absolute top-0 right-2 bottom-0 w-px bg-line md:right-3" />
+            <div class="absolute top-[30px] bottom-[10px] right-2 w-px bg-line md:right-4" />
+            <template v-for="seg in cinemaRailSegments" :key="seg.key">
+              <span
+                v-if="seg.showYearLabel"
+                class="pointer-events-none absolute right-3.5 hidden -translate-y-full font-mono text-[11px] leading-none text-muted/80 md:block md:right-5"
+                :class="cinemaRailActiveYear === seg.year ? 'font-semibold text-accent' : ''"
+                :style="{ top: `${seg.railTop + seg.railHeight - 1}px` }"
+              >{{ seg.year }}</span>
+              <span
+                v-if="seg.showDot"
+                class="pointer-events-none absolute right-1.5 size-1 -translate-y-1/2 rounded-full bg-line md:right-3"
+                :style="{ top: `${seg.railTop + seg.railHeight}px` }"
+              />
+            </template>
             <div
-              v-for="tick in cinemaTicks"
-              :key="`${tick.year}-${tick.month}`"
-              class="pointer-events-none absolute right-2 flex items-center justify-end gap-1 md:right-3"
-              :style="{ top: `${tick.top}%` }"
+              class="pointer-events-none absolute right-1 h-0.5 w-6 bg-accent md:right-3"
+              :style="{ top: `${cinemaRailIndicatorTop}px` }"
             >
               <span
-                v-if="tick.showLabel"
-                class="hidden text-[9px] leading-none text-muted/70 md:block"
-                :class="cinemaActiveYear === tick.year ? 'font-semibold text-accent' : ''"
-              >{{ tick.label }}</span>
-              <span class="block h-px bg-line" :class="tick.month === 1 ? 'w-3' : 'w-1.5'" />
+                v-if="cinemaRailScrolling && !cinemaRailHovering && !cinemaRailDragging"
+                class="absolute top-1/2 right-5 -translate-y-1/2 whitespace-nowrap rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] text-ink"
+              >{{ cinemaRailActiveTitle }}</span>
             </div>
             <div
-              class="pointer-events-none absolute right-1 size-2 -translate-y-1/2 rounded-full border border-canvas bg-accent md:right-2.5"
-              :style="{ top: `${cinemaThumbTop}%` }"
-            />
-            <div
-              v-if="cinemaRailDragging"
-              class="pointer-events-none absolute right-6 z-10 -translate-y-1/2 rounded border border-line bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
-              :style="{ top: `${cinemaThumbTop}%` }"
-            >
-              {{ cinemaRailLabel }}
-            </div>
+              v-if="(cinemaRailHovering || cinemaRailDragging) && cinemaRailHoverTitle"
+              class="pointer-events-none absolute right-5 z-10 -translate-y-1/2 rounded border bg-canvas px-1.5 py-0.5 text-[11px] whitespace-nowrap text-ink"
+              :class="cinemaRailDragging ? 'border-b-2 border-b-accent border-line' : 'border-line'"
+              :style="{ top: `${cinemaRailHoverY}px` }"
+            >{{ cinemaRailHoverTitle }}</div>
           </div>
         </aside>
       </div>
