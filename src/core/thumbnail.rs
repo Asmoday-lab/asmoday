@@ -656,7 +656,7 @@ impl Thumbnailer {
     pub async fn video_poster(
         &self,
         path: &Path,
-        bin: &Path,
+        bin: Option<&Path>,
         thumbnailer: Option<&Path>,
         width: u32,
     ) -> ThumbOutcome {
@@ -676,7 +676,7 @@ impl Thumbnailer {
     pub async fn video_poster_prepared(
         &self,
         path: &Path,
-        bin: &Path,
+        bin: Option<&Path>,
         thumbnailer: Option<&Path>,
         width: u32,
         fp: String,
@@ -718,7 +718,7 @@ impl Thumbnailer {
         let source = path.to_path_buf();
         let target_dir = dir.clone();
         let fp_for_task = fp.clone();
-        let ffmpeg_bin = bin.to_path_buf();
+        let ffmpeg_bin = bin.map(Path::to_path_buf);
         let thumbnailer_bin = thumbnailer.map(Path::to_path_buf);
         let caps = Arc::clone(&self.caps);
 
@@ -761,22 +761,27 @@ impl Thumbnailer {
                     }
                 }
 
-                let supports = capabilities(&caps, &ffmpeg_bin);
-                for format in ffmpeg::POSTER_FORMATS {
-                    // 没有 libwebp 就别浪费一次进程启动
-                    if format == PosterFormat::Webp && !supports.webp {
-                        continue;
-                    }
-                    let tmp = temp_path(&target_dir, format.extension());
-                    // 先试 1 秒（避开片头黑帧），极短视频截不到就退回第 0 帧
-                    let ok = ffmpeg::extract_poster(&ffmpeg_bin, &source, &tmp, 1, width, format)
-                        || ffmpeg::extract_poster(&ffmpeg_bin, &source, &tmp, 0, width, format);
-                    if !ok {
-                        let _ = std::fs::remove_file(&tmp);
-                        continue;
-                    }
-                    if let Some(done) = finish(format, tmp) {
-                        return Some(done);
+                if let Some(ffmpeg_bin) = ffmpeg_bin.as_deref() {
+                    let supports = capabilities(&caps, ffmpeg_bin);
+                    for format in ffmpeg::POSTER_FORMATS {
+                        // 没有 libwebp 就别浪费一次进程启动
+                        if format == PosterFormat::Webp && !supports.webp {
+                            continue;
+                        }
+                        let tmp = temp_path(&target_dir, format.extension());
+                        // 先试 1 秒（避开片头黑帧），极短视频截不到就退回第 0 帧
+                        let ok =
+                            ffmpeg::extract_poster(ffmpeg_bin, &source, &tmp, 1, width, format)
+                                || ffmpeg::extract_poster(
+                                    ffmpeg_bin, &source, &tmp, 0, width, format,
+                                );
+                        if !ok {
+                            let _ = std::fs::remove_file(&tmp);
+                            continue;
+                        }
+                        if let Some(done) = finish(format, tmp) {
+                            return Some(done);
+                        }
                     }
                 }
                 None

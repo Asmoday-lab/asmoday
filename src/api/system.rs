@@ -830,15 +830,21 @@ async fn run_rebuild(state: AppState) {
         // 400 = 前端 `THUMB_WIDTH.tile`（v4.9.13 对齐：以前按 320 生成，
         // 而前端只请求 160/400 两档，产物一档都命中不到）
         let (outcome, fresh) = if is_video {
-            match ffmpeg_bin.as_deref() {
-                Some(bin) => (
+            if ffmpeg_bin.is_none() && thumbnailer_bin.is_none() {
+                (thumbnail::ThumbOutcome::Placeholder, None)
+            } else {
+                (
                     state
                         .thumbnails
-                        .video_poster(&path, bin, thumbnailer_bin.as_deref(), 400)
+                        .video_poster(
+                            &path,
+                            ffmpeg_bin.as_deref(),
+                            thumbnailer_bin.as_deref(),
+                            400,
+                        )
                         .await,
                     None,
-                ),
-                None => (thumbnail::ThumbOutcome::Placeholder, None),
+                )
             }
         } else {
             state

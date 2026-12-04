@@ -520,23 +520,22 @@ pub async fn thumb(
         }
         "video" => {
             // 影视库封面：优先 ffmpegthumbnailer，回退到外部 FFmpeg 截首帧；
-            // 两个都不可用或失败一律回占位图，绝不阻塞列表渲染
-            let outcome = match ffmpeg_bin.as_deref() {
-                Some(bin) => {
-                    // 指纹与「正在写盘」都用上面那份 metadata，不再重复 stat
-                    state
-                        .thumbnails
-                        .video_poster_prepared(
-                            &path,
-                            bin,
-                            thumbnailer_bin.as_deref(),
-                            width,
-                            Thumbnailer::poster_fingerprint_from(source_len, source_mtime),
-                            crate::core::thumbnail::is_fresh_write_parts(source_len, source_mtime),
-                        )
-                        .await
-                }
-                None => ThumbOutcome::Placeholder,
+            // 只要两者有一个可用就尝试，两个都不可用或失败一律回占位图。
+            let outcome = if ffmpeg_bin.is_none() && thumbnailer_bin.is_none() {
+                ThumbOutcome::Placeholder
+            } else {
+                // 指纹与「正在写盘」都用上面那份 metadata，不再重复 stat
+                state
+                    .thumbnails
+                    .video_poster_prepared(
+                        &path,
+                        ffmpeg_bin.as_deref(),
+                        thumbnailer_bin.as_deref(),
+                        width,
+                        Thumbnailer::poster_fingerprint_from(source_len, source_mtime),
+                        crate::core::thumbnail::is_fresh_write_parts(source_len, source_mtime),
+                    )
+                    .await
             };
             (outcome, None)
         }
