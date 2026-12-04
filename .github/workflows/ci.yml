@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+# 同一分支只保留最新一次运行：连续推送时，旧提交的检查/预览构建直接取消，
+# 不会出现多个 preview 抢着滚动更新同一个 Release。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -70,3 +76,81 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  # ==========================================
+  # 预览版：只有两个检查 job 全部通过才构建。
+  # 合并进 CI 而不是独立 workflow —— 一次 push 只留一条运行记录，
+  # 也避免「CI 红了、preview 还在发失败包」。
+  # ==========================================
+  preview:
+    name: Build preview binaries
+    needs: [backend, frontend]
+    if: ${{ always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.backend.result == 'success' && needs.frontend.result == 'success' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      ref: ${{ github.sha }}
+
+  publish-preview:
+    name: Publish rolling preview
+    needs: preview
+    if: ${{ always() && needs.preview.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout for commit info
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+
+      - name: Select preview assets
+        run: |
+          mkdir -p final_release
+          cp dist/x86_64-pc-windows-msvc/asmoday-x86_64-pc-windows-msvc.zip final_release/ || true
+          cp dist/x86_64-unknown-linux-musl/asmoday-x86_64-unknown-linux-musl.tar.gz final_release/ || true
+          cp dist/aarch64-unknown-linux-musl/asmoday-aarch64-unknown-linux-musl.tar.gz final_release/ || true
+
+          if [ -z "$(ls -A final_release)" ]; then
+            echo "Error: 没有找到任何有效的构建产物！"
+            exit 1
+          fi
+          ls -la final_release/
+
+      # 滚动更新：删掉旧 preview release 连同旧 tag，再以当前 commit 重建。
+      - name: Refresh rolling preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT="${SHA::7}"
+          SUBJECT="$(git log -1 --pretty=%s)"
+          DATE="$(date -u +%Y-%m-%d)"
+          BODY=$(cat <<EOF
+          预览版（滚动更新，非正式发布）：\`main\` 分支最新提交 \`${SHORT}\`。
+
+          - 提交：${SUBJECT}
+          - 构建时间：${DATE}（UTC）
+          - 版本号取自 Cargo.toml（预览期间不随发版规则推进）
+
+          正式版本请看带 \`v*\` tag 的 Release。预览包未经完整发版验证，只建议
+          尝鲜与验证修复，不建议作为长期部署。
+          EOF
+          )
+          printf '%s' "$BODY" > preview_body.md
+
+          gh release delete preview --cleanup-tag -y 2>/dev/null || true
+          gh release create preview final_release/* \
+            --target "$SHA" \
+            --title "预览版 ${SHORT}（${DATE}）" \
+            --notes-file preview_body.md \
+            --prerelease

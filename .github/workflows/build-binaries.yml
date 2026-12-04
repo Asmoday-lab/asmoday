@@ -9,6 +9,12 @@ name: build-binaries
 # 「tag 打了、Actions 绿着，但 Releases 里啥也没有」。
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Git ref (commit SHA or branch) to build; defaults to the caller's ref
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -26,6 +32,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -76,6 +84,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.sha }}
 
       - name: Download frontend dist
         uses: actions/download-artifact@v8
