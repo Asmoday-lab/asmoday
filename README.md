@@ -225,7 +225,7 @@ WebDAV 只认令牌。到「设置 → 安全」建一个，客户端用户名�
 播放交给浏览器解码，项目不做转码。HEVC / AV1 等编码能否播放取决于浏览器与系统解码器。
 
 **缩略图一直是占位图？**
-视频封面需要外部 FFmpeg：在设置里填入 `ffmpeg_path`（标准 FFmpeg 或 jellyfin-ffmpeg 均可），或让 `ffmpeg` 出现在 `PATH` 中。装了 `ffmpegthumbnailer` 时可在设置里填它的路径，封面会优先用它截帧（默认 10% 位置、支持内嵌封面），失败自动回退 FFmpeg。图片缩略图不依赖 FFmpeg。
+视频封面需要外部 FFmpeg：在设置里填入 `ffmpeg_path`（标准 FFmpeg 或 jellyfin-ffmpeg 均可），或让 `ffmpeg` 出现在 `PATH` 中。装了 `ffmpegthumbnailer` 则**自动启用**（按 `ASMODAY_FFMPEGTHUMBNAILER_PATH` → `PATH` 查找，也可在 `config.toml` 里写 `ffmpegthumbnailer_path`），封面会优先用它截帧（默认 10% 位置、支持内嵌封面），失败自动回退 FFmpeg。图片缩略图不依赖 FFmpeg。
 
 **复制 / 移动提示超出限制？**
 默认单次上限 100 个选中条目与 2 GiB，可在 `[server.limits]` 调整；更大的任务请在终端里用 `cp` / `mv`。

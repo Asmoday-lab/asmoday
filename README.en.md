@@ -228,7 +228,7 @@ Override it with `asmoday -p 8080`, or change `[server].port`.
 Playback is decoded by the browser; there is no transcoding. Whether HEVC / AV1 works depends on the browser and the system decoders.
 
 **Thumbnails stay as placeholders.**
-Video covers need an external FFmpeg — set `ffmpeg_path` (standard FFmpeg or jellyfin-ffmpeg), or put `ffmpeg` on `PATH`. If `ffmpegthumbnailer` is installed, set its path in Settings and posters prefer it (10% seek, embedded cover support), falling back to FFmpeg on failure. Image thumbnails do not need it.
+Video covers need an external FFmpeg — set `ffmpeg_path` (standard FFmpeg or jellyfin-ffmpeg), or put `ffmpeg` on `PATH`. If `ffmpegthumbnailer` is installed it is used **automatically** (looked up via `ASMODAY_FFMPEGTHUMBNAILER_PATH`, then `PATH`; you can also set `ffmpegthumbnailer_path` in `config.toml`), seeking to 10% and supporting embedded covers, falling back to FFmpeg on failure. Image thumbnails do not need it.
 
 **Copy or move says it exceeds the limit.**
 The default cap is 100 selected items and 2 GiB per operation, adjustable under `[server.limits]`. Larger jobs belong in the terminal with `cp` / `mv`.
