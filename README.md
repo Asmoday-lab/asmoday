@@ -285,7 +285,7 @@ web/            Vue 3 前端（views/ 页面，components/ 组件，locales/ 中
 3. 界面文案一律走 `vue-i18n`，不要硬编码中文或英文；
 4. 提交信息用 `type(scope): 摘要`，如 `fix(player): 修播放条高度`。
 
-发版由维护者打注释 tag 触发：格式 `vYYYY.MM.DD-beta.N`（日期为当天，N 为当天第几次，从 1 起），Cargo 版本同步为 `YYYY.M.D-beta.N`（semver 不允许前导零）。例如 `v2026.12.03-beta.1` 对应 `2026.12.3-beta.1`。带 `-beta` 的 tag 自动标为预发布，不覆盖 `latest` 镜像。
+发版由维护者打注释 tag 触发：格式 `vYYYY.MM.DD-beta.N`（日期为当天，N 为当天第几次，从 1 起），Cargo 版本同步为 `YYYY.M.D-beta.N`（semver 不允许前导零）。例如 `v2026.12.03-beta.1` 对应 `2026.12.3-beta.1`。tag 发版一律是正式 Release（预发布标记只属于滚动更新的 `preview`），且不覆盖 `latest` 镜像。
 
 ## 许可
 

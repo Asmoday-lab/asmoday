@@ -98,5 +98,7 @@ jobs:
           body_path: release_body.md
           generate_release_notes: true
           overwrite_files: true
-          # v2026.12.03-beta.1 这类带预发布后缀的 tag 自动标记为 prerelease
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          # tag 发版一律是正式 Release；预发布标记只属于滚动更新的 preview
+          # （历史教训：曾用 contains(ref_name,'-') 判断，而 tag 本身就含
+          #  连字符，导致 v2026.12.03-beta.4 被误标成 prerelease）
+          prerelease: false
