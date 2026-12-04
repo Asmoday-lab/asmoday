@@ -47,7 +47,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// 内存中的当前配置，POST /api/config 时热更新
     pub config: Arc<RwLock<Config>>,
-    /// 进程启动时的工作目录：未配置挂载点时作为兜底可浏览根
+    /// 默认浏览根：可执行文件所在目录（取不到时退回进程工作目录）。
+    /// 未配置挂载点时作为兜底可浏览根。
     pub cwd: PathBuf,
     /// PTY 会话池
     pub terminals: TerminalManager,
@@ -246,12 +247,20 @@ async fn run(cli: Cli) -> Result<(), String> {
         return Ok(());
     }
 
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let process_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // 默认浏览根跟二进制同级，而不是进程 cwd：从仓库根启动 target/debug/asmoday.exe
+    // 时，文件管理的「工作目录」应该落在 target/debug，而不是仓库里的 asmoday。
+    // 配置/数据库仍按进程 cwd 解析（下面 data_dir 用 process_cwd），避免换根后丢库。
+    let cwd = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.is_dir())
+        .unwrap_or_else(|| process_cwd.clone());
     let data_dir = cli
         .data_dir
         .clone()
         .or_else(|| std::env::var("ASMODAY_DATA_DIR").ok().map(PathBuf::from))
-        .unwrap_or_else(|| cwd.join("data"));
+        .unwrap_or_else(|| process_cwd.join("data"));
 
     // ---- 运行日志（data/logs，10 MiB × 5 轮转）----
     core::logging::init(&data_dir);

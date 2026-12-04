@@ -6,7 +6,7 @@
   "roots": {
     "title": "挂载点",
     "implicit": "工作目录",
-    "implicitHint": "未配置 [[system.mounts]]，当前以进程工作目录作为兜底根",
+    "implicitHint": "未配置 [[system.mounts]]，当前以可执行文件所在目录作为兜底根",
     "refresh": "刷新挂载点",
     "browse": "浏览文件",
     "unavailable": "路径不可用",
