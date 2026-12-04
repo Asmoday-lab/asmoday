@@ -1202,6 +1202,38 @@ function groupTitleFor(entry: EntryInfo): string {
 }
 const isSearching = computed(() => searchResults.value !== null)
 
+// ---------------- 当前文件系统容量（底栏） ----------------
+interface StorageUsage {
+  total: number
+  used: number
+  available: number
+}
+const storageUsage = ref<StorageUsage | null>(null)
+let storageSeq = 0
+const storagePercent = computed(() => {
+  const usage = storageUsage.value
+  if (!usage || usage.total <= 0) return 0
+  return Math.min(100, Math.max(0, Math.round((usage.used / usage.total) * 100)))
+})
+
+async function loadStorage() {
+  const path = currentPath.value
+  if (!path) {
+    storageUsage.value = null
+    return
+  }
+  const seq = ++storageSeq
+  try {
+    const usage = await filesApi.storage(path)
+    // 连续切目录时只接受最后一次；失败保留上一帧，避免底栏闪没
+    if (seq === storageSeq) storageUsage.value = usage
+  } catch {
+    if (seq === storageSeq) storageUsage.value = null
+  }
+}
+
+watch(currentPath, () => void loadStorage(), { immediate: true })
+
 interface EditorState {
   path: string
   name: string
@@ -3644,10 +3676,34 @@ onBeforeUnmount(() => {
             · {{ t('files.list.shown', { shown: displayEntries.length }) }}
           </span>
         </span>
-        <!-- 键位提示挂在底栏（不占新位置）：鼠标用户第一次也能发现 F2 / Delete / 拖拽 -->
-        <span v-if="!coarsePointer" class="hidden truncate pl-3 text-[11px] md:inline">
-          {{ t('files.keys.hint') }}
-        </span>
+        <!-- 右侧：当前文件系统容量 + 键位提示。容量只统计所在盘，不遍历目录 -->
+        <div class="flex min-w-0 shrink-0 items-center gap-3">
+          <div
+            v-if="storageUsage"
+            class="flex items-center gap-1.5"
+            :title="t('files.storage.title')"
+            data-testid="storage-meter"
+          >
+            <span class="hidden h-1 w-16 overflow-hidden rounded-full bg-elevated sm:block">
+              <span
+                class="block h-full rounded-full bg-accent transition-[width] duration-300"
+                :style="{ width: `${storagePercent}%` }"
+              />
+            </span>
+            <span class="whitespace-nowrap text-[11px] tabular-nums">
+              {{
+                t('files.storage.used', {
+                  used: formatSize(storageUsage.used),
+                  total: formatSize(storageUsage.total),
+                })
+              }}
+            </span>
+          </div>
+          <!-- 键位提示挂在底栏（不占新位置）：鼠标用户第一次也能发现 F2 / Delete / 拖拽 -->
+          <span v-if="!coarsePointer" class="hidden truncate pl-3 text-[11px] md:inline">
+            {{ t('files.keys.hint') }}
+          </span>
+        </div>
       </footer>
 
       <!-- 多选操作栏（设计文档 8.6 第 2 条：安全区 + 列表底部补等量 padding） -->

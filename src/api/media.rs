@@ -358,6 +358,49 @@ async fn resolve_default(state: &AppState, requested: Option<&str>) -> Result<Pa
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub struct StorageQuery {
+    /// 当前目录或文件；空 = 默认挂载点根
+    pub path: Option<String>,
+}
+
+/// GET /api/files/storage?path=…
+///
+/// 返回当前目录所在文件系统的 total / used / available（字节）。
+/// 口径与 FileBrowser 一致：used = total - available。
+pub async fn storage(
+    State(state): State<AppState>,
+    _user: AuthUser,
+    Query(query): Query<StorageQuery>,
+) -> Response {
+    let path = match resolve_default(&state, query.path.as_deref()).await {
+        Ok(path) => path,
+        Err(err) => return fs_error(err),
+    };
+    let meta = match tokio::fs::metadata(&path).await {
+        Ok(meta) => meta,
+        Err(err) => return fs_error(FsError::Io(format!("读取目录信息失败：{err}"))),
+    };
+    let dir = if meta.is_dir() {
+        path
+    } else {
+        path.parent().map(Path::to_path_buf).unwrap_or(path)
+    };
+    let usage = tokio::task::spawn_blocking(move || crate::core::disk_usage::usage(&dir))
+        .await
+        .ok()
+        .and_then(Result::ok);
+    match usage {
+        Some(usage) => Json(json!({
+            "total": usage.total,
+            "used": usage.used,
+            "available": usage.available,
+        }))
+        .into_response(),
+        None => fs_error(FsError::Io("无法读取磁盘容量".to_string())),
+    }
+}
+
 /// GET /api/files/thumb?path=…&w=320&v=<指纹>
 ///
 /// `v` 是前端带回来的内容指纹（媒体的 `modified`）。**对上了才给长缓存**：URL 一变

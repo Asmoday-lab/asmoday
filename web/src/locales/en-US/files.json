@@ -269,6 +269,10 @@
     "dirTarget": "points to a directory",
     "fileTarget": "points to a file"
   },
+  "storage": {
+    "used": "Used {used} / {total} total",
+    "title": "Capacity of the filesystem containing this directory"
+  },
   "keys": {
     "copied": "Copied {count} item(s) — Ctrl+V to paste",
     "cut": "Cut {count} item(s) — Ctrl+V to paste",

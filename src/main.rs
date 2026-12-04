@@ -1261,6 +1261,7 @@ fn protected_routes() -> Router<AppState> {
         .route("/api/files/hash", post(api::files_mutate::hash))
         .route("/api/files/text", get(api::files::read_text))
         .route("/api/files/thumb", get(api::media::thumb))
+        .route("/api/files/storage", get(api::media::storage))
         .route("/api/files/archive", get(api::files::archive))
         .route("/api/files/search", get(api::files::search))
         .route("/api/files/subtitle", get(api::files::subtitle))

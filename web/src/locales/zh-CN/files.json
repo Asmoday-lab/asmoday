@@ -269,6 +269,10 @@
     "dirTarget": "指向目录",
     "fileTarget": "指向文件"
   },
+  "storage": {
+    "used": "已使用 {used} / 总容量 {total}",
+    "title": "当前目录所在磁盘的容量"
+  },
   "keys": {
     "copied": "已复制 {count} 项，Ctrl+V 粘到目标目录",
     "cut": "已剪切 {count} 项，Ctrl+V 粘到目标目录",

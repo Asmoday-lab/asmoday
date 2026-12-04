@@ -150,8 +150,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_Storage_FileSystem",
 ] }
 
-# macOS 的文件系统类型只能从 statfs 的 f_fstypename 拿，没有等价的纯 Rust API。
-[target.'cfg(target_os = "macos")'.dependencies]
+# Unix 的 statvfs 用于文件管理底栏的容量统计；macOS 的文件系统类型也走 libc。
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 # 全局分配器（见 src/main.rs 的 #[global_allocator]）。

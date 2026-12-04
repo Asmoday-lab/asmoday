@@ -211,6 +211,14 @@ export const filesApi = {
 
   roots: () => getJson<RootsResponse>('/api/files/roots'),
 
+  /** 当前目录所在文件系统的容量（字节）；口径与 FileBrowser 一致 */
+  storage: (path: string) => {
+    const params = new URLSearchParams({ path })
+    return getJson<{ total: number; used: number; available: number }>(
+      `/api/files/storage?${params.toString()}`,
+    )
+  },
+
   /**
    * 目录列表（设计文档 3.2.4：游标分页）。
    *
