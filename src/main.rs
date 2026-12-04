@@ -155,7 +155,39 @@ async fn main() {
     if let Err(message) = run(cli).await {
         crate::log_error!("startup failed: {message}");
         eprintln!("[asmoday] startup failed: {message}");
+        pause_if_lone_console();
         std::process::exit(1);
+    }
+}
+
+/// 双击启动失败时别让窗口瞬间消失。
+///
+/// Windows 上从资源管理器双击 exe，控制台窗随进程退出立即关闭，用户连
+/// `startup failed: …` 都看不到，只会觉得「点了没反应」。这里用
+/// `GetConsoleProcessList` 判断这个控制台是不是只挂着本进程：
+///
+/// - 双击（Explorer 起的）：只有自己，进程数 = 1 → 打印提示并等回车；
+/// - 从 cmd / PowerShell 启动：还连着父 shell，进程数 > 1 → 直接退出，
+///   脚本与 `&&` 链不会被卡住；
+/// - systemd / docker / 服务宿主：没有控制台，进程数 = 0 → 直接退出。
+///
+/// 提示语用英文：控制台不保证 UTF-8 代码页，中文在 GBK 的 cmd 里是乱码。
+fn pause_if_lone_console() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Console::GetConsoleProcessList;
+
+        // 只需要区分「0 / 1 / 多个」，4 个槽位足够；真超了 API 会返回所需长度。
+        let mut pids = [0u32; 4];
+        // SAFETY: 传入本进程栈上的定长数组和真实容量，API 最多写回 4 个 DWORD。
+        let attached = unsafe { GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) };
+        if attached != 1 {
+            return;
+        }
+        eprintln!();
+        eprintln!("[asmoday] press Enter to close this window");
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
     }
 }
 
