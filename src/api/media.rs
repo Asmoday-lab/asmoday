@@ -1156,6 +1156,9 @@ fn album_page_start(
 }
 /// 扫描时要跳过的目录名：应用自身的数据/构建产物不算媒体库
 const SKIP_DIRS: &[&str] = &[
+    // 程序自身的工作目录：文件管理仍可浏览，但媒体库不能把项目截图、
+    // 品牌素材、测试图片收进来并预生成缩略图。
+    "asmoday",
     "node_modules",
     ".git",
     "data",
@@ -3057,6 +3060,25 @@ mod tests {
     /// 展示路径统一按 `/` 比较：Linux 本来就是 `/`，Windows 上 normalize 也会转
     fn shown(path: &str) -> String {
         path.replace('\\', "/")
+    }
+
+    #[test]
+    fn app_work_directory_is_not_media() {
+        let root = scratch("skip-app");
+        std::fs::create_dir_all(root.join("asmoday/web")).unwrap();
+        touch(&root.join("asmoday/web"), "screenshot.png", 1_700_000_100);
+        touch(&root, "photo.jpg", 1_700_000_200);
+
+        let (raw, _, counts) = scan_raw(&root, &["image"], 3, None, true, MediaSymlinkScope::Local);
+        assert_eq!(
+            raw.len(),
+            1,
+            "{:?}",
+            raw.iter().map(|item| &item.display).collect::<Vec<_>>()
+        );
+        assert!(raw[0].display.ends_with("photo.jpg"));
+        assert_eq!(counts.image, 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// 媒体库不重复收录：链接指向库内内容时只保留真实位置那一份

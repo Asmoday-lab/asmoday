@@ -209,7 +209,10 @@ pub struct FreshHash {
 /// `C:/x/y.jpg`（接口入参）或 `\\?\C://x//y.jpg`（canonicalize 结果）出现，
 /// 不归一化就会算出两个键、缓存和 ThumbHash 全都对不上。
 fn digest_of(path: &Path) -> String {
-    let display = crate::core::fs::normalize_display(path);
+    // 先归一到真实路径：同一文件经软链接、相对路径或不同大小写访问时
+    // 共用一份缓存。文件已删除/链接已失效时才回退到展示路径，保证 purge 仍能找到旧单元。
+    let normalized = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let display = crate::core::fs::normalize_display(&normalized);
     // Windows 文件系统大小写不敏感：同一个文件可能以 `C:/Photos/A.JPG`（接口入参）
     // 和 `c:/photos/a.jpg`（系统回读）两种形态出现，不归一就会算出两个单元目录。
     // 口径与 `path_guard::find_by_path_text` 的 `to_lowercase` 保持一致。
@@ -1333,6 +1336,16 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn entry_dir_uses_canonical_path_for_aliases() {
+        let dir = scratch_dir("thumb-alias");
+        let file = dir.join("a.jpg");
+        fs::write(&file, b"x").unwrap();
+        let alias = dir.join("nested").join("..").join("a.jpg");
+        assert_eq!(unit_dir(&dir, &file), unit_dir(&dir, &alias));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Windows 文件系统大小写不敏感：同一个文件以不同大小写形态进来必须落到同一个单元。
