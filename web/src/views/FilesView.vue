@@ -713,10 +713,23 @@ const showHidden = ref(localStorage.getItem('asmoday.files.hidden') === '1')
 /** 缩略图加载失败的路径：坏图/无权限时回退成类型图标（8.4.8） */
 const thumbFailed = ref(new Set<string>())
 
-type ViewMode = 'grid' | 'list'
-const viewMode = ref<ViewMode>(
-  (localStorage.getItem('asmoday.files.view') as ViewMode | null) === 'list' ? 'list' : 'grid',
+type ViewMode = 'list' | 'grid' | 'gallery'
+// FileBrowser 同款单按钮循环：列表 → 网格 → 画廊 → 回到列表。
+// 图标显示「点击后将进入的视图」（FileBrowser 的 viewIcon 同一思路），
+// 而不是当前视图——按钮含义始终是「下一步去哪」。
+const VIEW_ORDER: readonly ViewMode[] = ['list', 'grid', 'gallery']
+const VIEW_NEXT_ICON: Record<ViewMode, string> = { list: 'grid', grid: 'image', gallery: 'rows' }
+const savedView = localStorage.getItem('asmoday.files.view') as ViewMode | null
+const viewMode = ref<ViewMode>(savedView === 'list' || savedView === 'gallery' ? savedView : 'grid')
+const nextView = computed<ViewMode>(
+  () => VIEW_ORDER[(VIEW_ORDER.indexOf(viewMode.value) + 1) % VIEW_ORDER.length],
 )
+function cycleView() {
+  viewMode.value = nextView.value
+  localStorage.setItem('asmoday.files.view', viewMode.value)
+}
+// 清理废弃的网格尺寸独立键（v2026.12.x 短暂存在的三按钮方案）
+localStorage.removeItem('asmoday.files.gridSize')
 
 // ---------------- 排序（设计文档 v2.7.0 3.2.1 / 8.4.5） ----------------
 type SortKey = 'name' | 'mtime' | 'size'
@@ -1176,7 +1189,16 @@ async function uploadChunked(file: File, dir: string, task: UploadTask): Promise
   clearTusSession(dir, file)
 }
 
+// 列表/画廊严格遵循排序菜单与后端返回顺序；只有 FileBrowser mosaic 横卡网格
+// 才把文件夹提到前面，并显示「文件夹 / 文件」两个独立区块。
 const displayEntries = computed(() => searchResults.value ?? entries.value)
+const gridEntries = computed(() =>
+  [...displayEntries.value].sort((a, b) => Number(b.is_dir) - Number(a.is_dir)),
+)
+/** FileBrowser mosaic 横卡网格专用的通栏分组标题 */
+function groupTitleFor(entry: { is_dir: boolean }): string {
+  return entry.is_dir ? t('files.sections.folders') : t('files.sections.files')
+}
 const isSearching = computed(() => searchResults.value !== null)
 
 interface EditorState {
@@ -1480,6 +1502,8 @@ async function boot() {
   // 面包屑也不该「先只显示末段、再跳成完整路径」，所以挂载点清单一起贴。
   seedRoots()
   const seededRoots = roots.value.length ? roots.value : null
+  /** 上一帧是不是隐式「工作目录」兜底根（无挂载点时代码自动退化出来的） */
+  const seededImplicit = rootsImplicit.value
   const routeLoc = routeTarget()
   // 单挂载点：URL 只是 /files 时必然被 replace 到该挂载点根。与其先画卡片页、
   // 再盖一层跳转遮罩、再等目录接口，不如现在就把那个目录的上一帧贴出来。
@@ -1505,6 +1529,16 @@ async function boot() {
   try {
     // 每次进入都必须重新拉取，禁止本地缓存（设计文档 3.2.1）
     const data = await filesApi.mounts()
+    // 挂载根源换过（尤其从「工作目录」兜底根切到显式挂载点）时，旧 URL 里的
+    // 相对路径是相对「旧根」解析的：/files/m0/asmoday 在新根下会变成
+    // workspace/asmoday，看起来就像配置没生效。这种旧深链接必须丢弃。
+    const staleMountRoot =
+      Boolean(seededRoots) &&
+      (seededImplicit !== data.implicit ||
+        seededRoots!.some(
+          (seed, index) =>
+            seed.id === data.mounts[index]?.id && seed.path !== data.mounts[index]?.path,
+        ))
     roots.value = data.mounts
     rootsImplicit.value = data.implicit
     uploadChunkMb.value = data.upload_chunk_size_mb ?? 0
@@ -1538,6 +1572,12 @@ async function boot() {
       : undefined
     if (requested && requested.online) {
       activeMount.value = requested
+      if (staleMountRoot) {
+        // 旧根下的相对路径原样保留会指向新根里的同名子目录，直接回新挂载点根
+        await router.replace(routeFor(requested, requested.path))
+        await open(requested.path, 1, { sync: false })
+        return
+      }
       const target = pathFromRoute(requested, route.params.pathMatch)
       const opened = await open(target, 1, { sync: false })
       if (!opened && target !== requested.path) {
@@ -1720,8 +1760,10 @@ async function ensureMountAlive(): Promise<boolean> {
     return true
   }
   roots.value = data.mounts
-  rootsImplicit.value = data.implicit
   const fresh = data.mounts.find((item) => item.id === mount.id)
+  const rootChanged =
+    rootsImplicit.value !== data.implicit || (fresh != null && fresh.path !== mount.path)
+  rootsImplicit.value = data.implicit
   if (!fresh) {
     leaveMount('removed')
     return false
@@ -1731,6 +1773,19 @@ async function ensureMountAlive(): Promise<boolean> {
     return false
   }
   activeMount.value = fresh
+  if (rootChanged) {
+    // 配置热重载换了挂载根（典型：从隐式「工作目录」切到显式挂载点）：
+    // 只换 activeMount 不够，currentPath 仍指着旧根下的目录，界面会继续
+    // 显示旧内容，看起来像配置没生效。直接回到新根重开。
+    inflight?.abort()
+    inflight = null
+    listing.value = null
+    currentPath.value = ''
+    selected.value = null
+    preview.value = null
+    await router.replace(routeFor(fresh, fresh.path))
+    await open(fresh.path, 1, { sync: false })
+  }
   return true
 }
 
@@ -1807,11 +1862,6 @@ function editFromPreview() {
   const entry = preview.value
   preview.value = null
   if (entry) void openEditor(entry)
-}
-
-function setView(mode: ViewMode) {
-  viewMode.value = mode
-  localStorage.setItem('asmoday.files.view', mode)
 }
 
 /** 可以进灯箱的类型（设计文档 3.2：图片必须能左右切换，音视频拉起全局播放器） */
@@ -3146,26 +3196,15 @@ onBeforeUnmount(() => {
                     <AppIcon :name="showHidden ? 'eye' : 'eyeOff'" :size="15" />
                   </button>
 
-                  <div class="flex shrink-0 items-center rounded-md border border-line p-0.5">
-                    <button
-                      class="grid size-6 place-items-center rounded transition-colors"
-                      :class="viewMode === 'grid' ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'"
-                      :title="t('files.toolbar.grid')"
-                      data-testid="view-grid"
-                      @click="setView('grid')"
-                    >
-                      <AppIcon name="grid" :size="13" />
-                    </button>
-                    <button
-                      class="grid size-6 place-items-center rounded transition-colors"
-                      :class="viewMode === 'list' ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'"
-                      :title="t('files.toolbar.list')"
-                      data-testid="view-list"
-                      @click="setView('list')"
-                    >
-                      <AppIcon name="rows" :size="13" />
-                    </button>
-                  </div>
+                  <!-- FileBrowser 同款：一个按钮循环 列表→网格→画廊，图标是下一个视图 -->
+                  <button
+                    class="grid size-6 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+                    :title="t('files.toolbar.viewNext', { view: t(`files.toolbar.view.${nextView}`) })"
+                    data-testid="view-cycle"
+                    @click="cycleView"
+                  >
+                    <AppIcon :name="VIEW_NEXT_ICON[viewMode]" :size="15" />
+                  </button>
                 </div>
               </div>
             </header>
@@ -3275,21 +3314,27 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- 网格视图（虚拟化：只渲染视口内单元格） -->
+        <!-- 网格 / 画廊视图（虚拟化：只渲染视口内单元格）
+             网格 = FileBrowser mosaic 同款横卡：左缩略图盒 + 右名称，固定高
+             画廊 = FileBrowser gallery 同款大图：图铺满整格、名称压底 -->
         <VirtualGrid
-          v-else-if="viewMode === 'grid'"
-          :items="displayEntries"
-          :min-width="132"
-          :gap="8"
-          :ratio="1.42"
+          v-else-if="viewMode === 'grid' || viewMode === 'gallery'"
+          :items="viewMode === 'grid' ? gridEntries : displayEntries"
+          :min-width="viewMode === 'gallery' ? 200 : 240"
+          :cell-height="viewMode === 'gallery' ? undefined : 92"
+          :ratio="1"
+          :group-for="viewMode === 'grid' ? groupTitleFor : undefined"
           :class="clearance"
           @bottom="loadMore"
         >
           <template #default="{ item: entry }">
             <button
               type="button"
-              class="entry-tile group relative flex size-full flex-col items-center gap-2 rounded-xl border border-transparent p-3 transition-colors hover:border-line hover:bg-panel"
+              class="entry-tile group relative size-full border border-transparent text-left transition-colors hover:border-line"
               :class="[
+                viewMode === 'gallery'
+                  ? 'overflow-hidden rounded-xl bg-elevated/60'
+                  : 'flex items-center gap-2.5 rounded-lg bg-panel p-2.5 hover:shadow-sm',
                 selected === entry.path ? 'border-accent/50 bg-panel' : '',
                 selectMode && isSelected(entry.path) ? 'border-accent bg-accent-soft' : '',
                 dropTargetPath === entry.path ? 'border-accent ring-2 ring-accent/40' : '',
@@ -3341,70 +3386,130 @@ onBeforeUnmount(() => {
               >
                 <AppIcon name="check" :size="11" />
               </span>
-              <!-- 缩略图随格宽放大（≥100x100，设计文档 v2.7.0 3.2.1 / 8.4.5） -->
-              <span
-                class="relative grid aspect-square w-full place-items-center overflow-hidden rounded-lg bg-elevated/60 transition-transform group-hover:scale-105"
-                :class="toneFor(entry)"
-              >
+              <!-- 网格：FileBrowser mosaic 同款横卡——左缩略图盒 + 右名称 -->
+              <template v-if="viewMode === 'grid'">
+                <span
+                  class="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-elevated/60 transition-transform group-hover:scale-105"
+                  :class="toneFor(entry)"
+                >
+                  <img
+                    v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
+                    :src="thumbUrl(entry.path, THUMB_WIDTH.tile, entry.modified)"
+                    class="size-full object-cover"
+                    loading="lazy"
+                    alt=""
+                    draggable="false"
+                    @error="markThumbFailed(entry.path)"
+                  />
+                  <AppIcon v-else :name="iconFor(entry)" :size="30" />
+                  <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
+                  <span
+                    v-if="entry.is_symlink && entry.target_is_dir != null"
+                    class="pointer-events-none absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-panel/90 text-ink shadow-sm"
+                  >
+                    <AppIcon name="arrowUpRight" :size="9" />
+                  </span>
+                  <!-- 视频封面之上叠播放角标，一眼区分「能看」和「只是文件」 -->
+                  <span
+                    v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
+                    class="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
+                  >
+                    <AppIcon name="play" :size="10" />
+                  </span>
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span class="block truncate text-[13px] leading-tight text-ink">
+                    {{ entry.name }}
+                  </span>
+                  <!-- FileBrowser 卡片第二行：文件夹只有时间，文件是「大小 · 时间」 -->
+                  <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted">
+                    {{
+                      entry.is_dir
+                        ? formatTime(entry.modified)
+                        : `${formatSize(entry.size)} · ${formatTime(entry.modified)}`
+                    }}
+                  </span>
+                  <!-- 搜索结果可能来自任意子目录，标出它所在的位置 -->
+                  <span
+                    v-if="isSearching && searchParent(entry)"
+                    class="block truncate text-[10px] leading-tight text-muted"
+                  >
+                    {{ searchParent(entry) }}
+                  </span>
+                </span>
+              </template>
+              <!-- 画廊：图铺满整格、名称压底（FileBrowser gallery） -->
+              <template v-else>
                 <img
                   v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
                   :src="thumbUrl(entry.path, THUMB_WIDTH.tile, entry.modified)"
-                  class="size-full object-cover"
+                  class="absolute inset-0 size-full object-cover"
                   loading="lazy"
                   alt=""
                   draggable="false"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="34" />
-                <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
                 <span
-                  v-if="entry.is_symlink && entry.target_is_dir != null"
-                  class="pointer-events-none absolute right-1 top-1 grid size-4 place-items-center rounded-full bg-panel/90 text-ink shadow-sm"
+                  v-else
+                  class="absolute inset-0 grid place-items-center"
+                  :class="toneFor(entry)"
                 >
-                  <AppIcon name="arrowUpRight" :size="9" />
+                  <AppIcon :name="iconFor(entry)" :size="40" />
                 </span>
-                <!-- 视频封面之上叠播放角标，一眼区分「能看」和「只是文件」 -->
                 <span
                   v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
-                  class="pointer-events-none absolute right-1.5 bottom-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
+                  class="pointer-events-none absolute bottom-9 right-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
                 >
                   <AppIcon name="play" :size="11" />
                 </span>
-              </span>
-              <span class="w-full truncate text-center text-[12px] leading-tight text-ink">
-                {{ entry.name }}
-              </span>
-              <!-- 搜索结果可能来自任意子目录，标出它所在的位置 -->
-              <span
-                v-if="isSearching && searchParent(entry)"
-                class="-mt-1 w-full truncate text-center text-[10px] leading-tight text-muted"
-              >
-                {{ searchParent(entry) }}
-              </span>
+                <span
+                  class="absolute inset-x-0 bottom-0 z-[5] truncate px-2 py-1.5 text-center text-[11px] leading-tight"
+                  :class="
+                    hasThumb(entry) && !thumbFailed.has(entry.path)
+                      ? 'bg-gradient-to-t from-black/70 to-transparent text-white'
+                      : 'bg-panel/85 text-ink'
+                  "
+                >
+                  {{ entry.name }}
+                  <span
+                    v-if="isSearching && searchParent(entry)"
+                    class="ml-1 text-[10px] opacity-80"
+                  >
+                    {{ searchParent(entry) }}
+                  </span>
+                </span>
+              </template>
             </button>
           </template>
         </VirtualGrid>
 
-        <!-- 列表视图（定高虚拟列表，设计文档 v2.7.0 3.2.1：表头行 + h-12 行高） -->
+        <!-- 列表视图（定高虚拟列表）：FileBrowser 同款行布局——图标/缩略图 + 名称 + 大小 + 时间。
+             表头与 VirtualList 包在 h-full flex-col 里：表头不参与滚动高度，
+             否则「表头 40px + 列表 100%」撑破外层容器，出现内外双滚动条。
+             列宽比例对齐 FileBrowser：名称占大头，大小/时间各约 1/5 与 1/4 -->
         <template v-else>
-          <div
-            class="sticky top-0 z-10 flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-[12px] font-medium text-muted"
-          >
-            <span class="min-w-0 flex-1">{{ t('files.header.name') }}</span>
-            <span class="w-24 shrink-0 text-right">{{ t('files.header.size') }}</span>
-            <span class="hidden w-36 shrink-0 text-right sm:block">{{
-              t('files.header.time')
-            }}</span>
-          </div>
-          <VirtualList
-            :items="displayEntries"
-            :row-height="48"
-            :class="clearance"
-            @bottom="loadMore"
-          >
+          <div class="flex h-full min-h-0 flex-col">
+            <div
+              class="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-[12px] font-medium text-muted"
+            >
+              <span class="size-4 shrink-0" aria-hidden="true"></span>
+              <span class="size-5 shrink-0" aria-hidden="true"></span>
+              <span class="min-w-0 flex-1">{{ t('files.header.name') }}</span>
+              <span class="w-[20%] shrink-0 text-right">{{ t('files.header.size') }}</span>
+              <span class="hidden w-[24%] shrink-0 text-right sm:block">{{
+                t('files.header.time')
+              }}</span>
+            </div>
+            <div class="min-h-0 flex-1">
+              <VirtualList
+                :items="displayEntries"
+                :row-height="48"
+                :class="clearance"
+                @bottom="loadMore"
+              >
           <template #default="{ item: entry }">
             <div
-              class="entry-tile flex h-full cursor-default items-center gap-2 border-t border-line/60 px-3 text-[13px] transition-colors hover:bg-elevated/60"
+              class="entry-tile group flex h-full cursor-default items-center gap-2 border-t border-line/60 px-3 text-[13px] transition-colors hover:bg-elevated/60"
               :class="[
                 selected === entry.path ? 'bg-accent-soft' : '',
                 selectMode && isSelected(entry.path) ? 'bg-accent-soft' : '',
@@ -3429,24 +3534,36 @@ onBeforeUnmount(() => {
               @touchend="cancelPress"
               @touchcancel="cancelPress"
             >
-              <!-- 列表左侧常驻复选框（设计文档 3.2.1：必须有） -->
+              <!-- 列表复选框：与网格同款悬停浮现（空间常驻，保证表头列对齐） -->
               <span
                 role="checkbox"
                 :aria-checked="isSelected(entry.path)"
                 :title="t('files.select.toggle')"
-                class="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border transition-colors"
-                :class="
+                class="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border transition-opacity"
+                :class="[
                   isSelected(entry.path)
                     ? 'border-accent bg-accent text-white'
-                    : 'border-line text-transparent hover:border-accent/60'
-                "
+                    : 'border-line text-transparent hover:border-accent/60',
+                  selectMode ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                ]"
                 data-select-toggle
                 @click.stop="toggleFromCheckbox(entry)"
               >
                 <AppIcon name="check" :size="10" />
               </span>
-              <span class="relative" :class="toneFor(entry)">
-                <AppIcon :name="iconFor(entry)" :size="15" />
+              <!-- 图标盒：图片/视频出真缩略图（与网格同源缓存），其余类型用类型图标 -->
+              <span
+                class="relative grid size-5 shrink-0 place-items-center overflow-hidden rounded"
+                :class="toneFor(entry)"
+              >
+                <img
+                  v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
+                  :src="thumbUrl(entry.path, THUMB_WIDTH.tile, entry.modified)"
+                  class="size-full object-cover"
+                  :alt="entry.name"
+                  @error="markThumbFailed(entry.path)"
+                />
+                <AppIcon v-else :name="iconFor(entry)" :size="14" />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3461,10 +3578,10 @@ onBeforeUnmount(() => {
                   {{ searchParent(entry) }}
                 </span>
               </span>
-              <span class="w-24 shrink-0 text-right text-muted whitespace-nowrap">
+              <span class="w-[20%] shrink-0 text-right text-muted whitespace-nowrap">
                 {{ entry.is_dir ? '—' : formatSize(entry.size) }}
               </span>
-              <span class="hidden w-36 shrink-0 text-right text-muted whitespace-nowrap sm:block">
+              <span class="hidden w-[24%] shrink-0 text-right text-muted whitespace-nowrap sm:block">
                 {{ formatTime(entry.modified) }}
               </span>
               <button
@@ -3479,7 +3596,9 @@ onBeforeUnmount(() => {
               </button>
             </div>
           </template>
-          </VirtualList>
+              </VirtualList>
+            </div>
+          </div>
         </template>
 
         <!-- 续页骨架（触底判定在虚拟列表内部，见 VirtualGrid/VirtualList 的 bottom 事件） -->

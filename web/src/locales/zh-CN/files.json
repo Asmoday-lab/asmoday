@@ -1,4 +1,8 @@
 {
+  "sections": {
+    "folders": "文件夹",
+    "files": "文件"
+  },
   "roots": {
     "title": "挂载点",
     "implicit": "工作目录",
@@ -24,8 +28,12 @@
     "search": "搜索",
     "searching": "搜索中…",
     "clearSearch": "清除搜索",
-    "grid": "网格视图",
-    "list": "列表视图",
+    "viewNext": "切换视图（点击变为：{view}）",
+    "view": {
+      "list": "列表视图",
+      "grid": "网格视图",
+      "gallery": "画廊视图"
+    },
     "upload": "上传",
     "uploadHint": "上传到当前目录（支持拖拽）",
     "showHidden": "显示隐藏文件",

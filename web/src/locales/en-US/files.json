@@ -1,4 +1,8 @@
 {
+  "sections": {
+    "folders": "Folders",
+    "files": "Files"
+  },
   "roots": {
     "title": "Mounts",
     "implicit": "Working directory",
@@ -24,8 +28,12 @@
     "search": "Search",
     "searching": "Searching…",
     "clearSearch": "Clear search",
-    "grid": "Grid view",
-    "list": "List view",
+    "viewNext": "Switch view (tap for: {view})",
+    "view": {
+      "list": "List view",
+      "grid": "Grid view",
+      "gallery": "Gallery view"
+    },
     "upload": "Upload",
     "uploadHint": "Upload to the current folder (drag and drop supported)",
     "showHidden": "Show hidden files",

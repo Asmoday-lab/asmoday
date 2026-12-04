@@ -12,9 +12,16 @@ const props = withDefaults(
     gap?: number
     /** 单元格高宽比：1 = 正方形，0.75 = 4:3，0.5625 = 16:9 */
     ratio?: number
+    /** 固定单元格高度（px）：给了它就不按 ratio 随列宽伸缩——
+     *  FileBrowser mosaic 那种「左缩略图 + 右名称」横卡需要固定高 */
+    cellHeight?: number
     overscan?: number
+    /** 可选分组：返回非空标题时，在该组首项前插入通栏标题行 */
+    groupFor?: (item: T) => string | null
+    /** 分组标题行高度（px） */
+    groupHeight?: number
   }>(),
-  { minWidth: 160, gap: 8, ratio: 1, overscan: 2 },
+  { minWidth: 160, gap: 8, ratio: 1, overscan: 2, groupHeight: 40 },
 )
 
 /**
@@ -41,36 +48,89 @@ const columns = computed(() =>
 const cellWidth = computed(() =>
   Math.max(0, (width.value - props.gap * (columns.value - 1)) / columns.value),
 )
-const rowHeight = computed(() => cellWidth.value * props.ratio + props.gap)
-const rows = computed(() => Math.ceil(props.items.length / columns.value))
-const totalHeight = computed(() => Math.max(0, rows.value * rowHeight.value - props.gap))
+const rowHeight = computed(
+  () => (props.cellHeight ?? cellWidth.value * props.ratio) + props.gap,
+)
+type GroupRow =
+  | { type: 'group'; key: string; title: string; top: number; height: number }
+  | { type: 'items'; start: number; end: number; top: number; height: number }
+
+/** 把连续同组条目拆成行；分组标题也参与虚拟化，避免为标题渲染整个列表 */
+const layout = computed(() => {
+  const rows: GroupRow[] = []
+  const itemHeight = props.cellHeight ?? cellWidth.value * props.ratio
+  const rowH = rowHeight.value || 1
+  let top = 0
+
+  /** 把一段连续条目按当前列数拆成虚拟行 */
+  const pushItems = (start: number, count: number) => {
+    for (let row = 0; row < Math.ceil(count / columns.value); row += 1) {
+      rows.push({
+        type: 'items',
+        start: start + row * columns.value,
+        end: start + count,
+        top,
+        height: itemHeight,
+      })
+      top += rowH
+    }
+  }
+
+  // 无分组：整份列表是一段，绝不能按条目逐段拆——否则每一项都会从新一行开始，
+  // 画廊视图会出现整屏重复的残影。
+  if (!props.groupFor) {
+    pushItems(0, props.items.length)
+    return { rows, totalHeight: Math.max(0, top - props.gap) }
+  }
+
+  let index = 0
+  let groupIndex = 0
+  while (index < props.items.length) {
+    const title = props.groupFor(props.items[index])
+    const start = index
+    index += 1
+    while (index < props.items.length && props.groupFor(props.items[index]) === title) index += 1
+    if (title) {
+      const height = props.groupHeight
+      rows.push({ type: 'group', key: `group-${groupIndex++}`, title, top, height })
+      top += height + props.gap
+    }
+    pushItems(start, index - start)
+  }
+  return { rows, totalHeight: Math.max(0, top - props.gap) }
+})
+
+const totalHeight = computed(() => layout.value.totalHeight)
 
 const visible = computed(() => {
-  const rowH = rowHeight.value || 1
-  const startRow = Math.max(0, Math.floor(scrollTop.value / rowH) - props.overscan)
-  const endRow = Math.min(
-    rows.value,
-    Math.ceil((scrollTop.value + height.value) / rowH) + props.overscan,
-  )
-
-  const out: { index: number; item: T; style: Record<string, string> }[] = []
-  for (let row = startRow; row < endRow; row += 1) {
-    for (let col = 0; col < columns.value; col += 1) {
-      const index = row * columns.value + col
-      if (index >= props.items.length) break
-      out.push({
-        index,
-        item: props.items[index],
-        style: {
-          position: 'absolute',
-          left: `${col * (cellWidth.value + props.gap)}px`,
-          top: `${row * rowH}px`,
-          width: `${cellWidth.value}px`,
-          height: `${cellWidth.value * props.ratio}px`,
-          contain: 'layout paint',
-        },
-      })
+  const overscan = props.overscan * (rowHeight.value || 1)
+  const from = scrollTop.value - overscan
+  const to = scrollTop.value + height.value + overscan
+  const out: { key: string; row: GroupRow; cells: { index: number; item: T; style: Record<string, string> }[] }[] = []
+  for (const row of layout.value.rows) {
+    if (row.top + row.height < from || row.top > to) continue
+    const cells: { index: number; item: T; style: Record<string, string> }[] = []
+    if (row.type === 'items') {
+      for (let col = 0; col < columns.value; col += 1) {
+        const index = row.start + col
+        // 分组末尾不足一行时必须停在本组边界，不能拿下一组的条目补满：
+        // 否则文件夹区块末尾会混进文件，文件区块再重复一次。
+        if (index >= row.end || index >= props.items.length) break
+        cells.push({
+          index,
+          item: props.items[index],
+          style: {
+            position: 'absolute',
+            left: `${col * (cellWidth.value + props.gap)}px`,
+            top: '0',
+            width: `${cellWidth.value}px`,
+            height: `${row.height}px`,
+            contain: 'layout paint',
+          },
+        })
+      }
     }
+    out.push({ key: row.type === 'group' ? row.key : `row-${row.top}`, row, cells })
   }
   return out
 })
@@ -141,14 +201,30 @@ onBeforeUnmount(() => {
 <template>
   <div ref="viewport" class="h-full overflow-y-auto" @scroll.passive="onScroll">
     <div class="relative w-full" :style="{ height: `${totalHeight}px` }">
-      <div
-        v-for="entry in visible"
-        :key="entry.index"
-        :style="entry.style"
-        class="overflow-hidden"
-      >
-        <slot :item="entry.item" :index="entry.index" />
-      </div>
+      <template v-for="entry in visible" :key="entry.key">
+        <div
+          v-if="entry.row.type === 'group'"
+          class="absolute inset-x-0 flex items-end pb-2 text-[13px] font-semibold text-ink"
+          :style="{ top: `${entry.row.top}px`, height: `${entry.row.height}px` }"
+          data-entry-group
+        >
+          {{ entry.row.title }}
+        </div>
+        <div
+          v-for="cell in entry.cells"
+          v-else
+          :key="cell.index"
+          class="absolute overflow-hidden"
+          :style="{
+            top: `${entry.row.top}px`,
+            left: cell.style.left,
+            width: cell.style.width,
+            height: `${entry.row.height}px`,
+          }"
+        >
+          <slot :item="cell.item" :index="cell.index" />
+        </div>
+      </template>
     </div>
   </div>
 </template>
