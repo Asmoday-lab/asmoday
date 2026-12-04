@@ -66,7 +66,7 @@ asmoday.exe
 
 Open `http://127.0.0.1:4242`, sign in with the **one-time password printed in the console** (no username anywhere in the web UI), then set your real password in the prompt that appears. The banner also prints the address as a terminal hyperlink — Ctrl/⌘+click it in Windows Terminal, iTerm2 or the VS Code terminal; the legacy console you get by double-clicking the exe cannot open links — copy that address into your browser. With `host = "0.0.0.0"` the startup log also prints a second `network:` line with the LAN address other devices should use. Missed the password? As long as no real password has been set yet, restarting the process **issues a fresh one** (the old one stops working) and prints the banner again.
 
-The first start writes `config.toml` and `data/` **next to the executable** (never into the project directory you launched from). With no mount configured, the **process working directory** is used as a fallback root; to manage other disks, add a mount under Settings → Advanced or edit the config:
+The first start writes `config.toml` and `data/` **next to the executable** (never into the project directory you launched from). With no mount configured, the **executable's directory** is used as a fallback root; to manage other disks, add a mount under Settings → Advanced or edit the config:
 
 ```toml
 [[system.mounts]]

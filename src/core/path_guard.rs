@@ -36,7 +36,7 @@ pub struct MountPoint {
     /// 展示路径（未 canonicalize，便于用户识别原配置）
     pub path: String,
     pub readonly: bool,
-    /// 未配置挂载点时退化出来的兜底根（进程工作目录）
+    /// 未配置挂载点时退化出来的兜底根（二进制所在目录）
     pub implicit: bool,
     /// 目录当前是否存在（关机拔盘 / 路径写错时为 false，前端置灰）
     pub online: bool,
@@ -138,7 +138,7 @@ impl MountSet {
 /// 依据配置构建挂载点集合。
 ///
 /// - 配置了 `[[system.mounts]]`：只用这些目录；
-/// - 未配置（或全部不存在）：退化到进程工作目录，`implicit = true`。
+/// - 未配置（或全部不存在）：退化到二进制所在目录，`implicit = true`。
 pub fn load(config: &Config, cwd: &Path) -> MountSet {
     let mut mounts = Vec::new();
     let mut online_any = false;
@@ -181,7 +181,7 @@ pub fn load(config: &Config, cwd: &Path) -> MountSet {
         mounts.push(MountEntry {
             info: MountPoint {
                 id: "m0".to_string(),
-                name: "Working Directory".to_string(),
+                name: "Program Directory".to_string(),
                 path: crate::core::fs::normalize_display(&canon),
                 readonly: false,
                 implicit: true,

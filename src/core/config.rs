@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// 默认配置文件名（相对进程工作目录）。
+/// 默认配置文件名（相对二进制所在目录）。
 pub const CONFIG_FILENAME: &str = "config.toml";
 /// 默认监听端口。
 pub const DEFAULT_PORT: u16 = 4242;
@@ -649,7 +649,7 @@ fn normalize_mount_path(raw: &str) -> String {
 // 加载 / 保存 / 校验
 // ---------------------------------------------------------------------------
 
-/// 配置路径解析：环境变量优先，否则落到工作目录下的 config.toml。
+/// 配置路径解析：环境变量优先，否则落到二进制目录下的 config.toml。
 /// 运行时根目录：二进制所在目录。
 ///
 /// 配置、数据库、日志、缩略图缓存都默认放这里，避免从工程根启动时把

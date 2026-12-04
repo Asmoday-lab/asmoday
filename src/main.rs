@@ -47,7 +47,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// 内存中的当前配置，POST /api/config 时热更新
     pub config: Arc<RwLock<Config>>,
-    /// 进程启动时的工作目录：未配置挂载点时作为兜底可浏览根
+    /// 默认浏览根：与二进制同级（未配置挂载点时的兜底可浏览根）
     pub cwd: PathBuf,
     /// PTY 会话池
     pub terminals: TerminalManager,
@@ -246,10 +246,10 @@ async fn run(cli: Cli) -> Result<(), String> {
         return Ok(());
     }
 
-    // 浏览根 = 进程 cwd（在哪个目录启动就默认服务哪个目录）。
-    // 运行时状态（配置 / 数据库 / 日志 / 缓存）默认放二进制同级，见 data_dir。
-    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // 浏览根与运行时状态统一取二进制所在目录：从哪个目录启动都不影响，
+    // 工程目录不会被当成可浏览根，也不会被写入 config.toml / data/。
     let runtime_dir = core::config::runtime_dir();
+    let cwd = runtime_dir.clone();
     let data_dir = cli
         .data_dir
         .clone()
