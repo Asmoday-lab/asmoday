@@ -126,13 +126,13 @@ function openTerminalAt(path: string) {
 }
 
 function openTerminal(entry: EntryInfo) {
-  openTerminalAt(entry.is_dir ? entry.path : entry.path.replace(/\/[^/]*$/, ''))
+  openTerminalAt(isFolderEntry(entry) ? entry.path : entry.path.replace(/\/[^/]*$/, ''))
 }
 
 /** 下载一个条目：目录走流式 zip，文件走 `?download=1`（服务端补 attachment） */
 function downloadEntry(entry: EntryInfo) {
   menu.value = null
-  const url = entry.is_dir
+  const url = isFolderEntry(entry)
     ? filesApi.archiveUrl(entry.path)
     : filesApi.rawUrl(entry.path, { download: true })
   triggerDownload(url)
@@ -191,12 +191,12 @@ const fileMenuItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = [
     {
       id: 'open',
-      label: entry.is_dir
+      label: isFolderEntry(entry)
         ? t('files.menu.openDir')
         : entry.editable
           ? t('files.menu.edit')
           : t('files.menu.open'),
-      icon: entry.is_dir ? 'folderOpen' : 'file',
+      icon: isFolderEntry(entry) ? 'folderOpen' : 'file',
     },
   ]
   // 极客联动（设计文档 3.2.5）：「在此终端中打开」紧跟「打开」——要路径时直接进终端，
@@ -210,7 +210,7 @@ const fileMenuItems = computed<ContextMenuItem[]>(() => {
   // 分享/图床直链都是创建分享（v4.9.25 权限位）
   if (canShare.value) {
     items.push({ id: 'share', label: t('files.menu.share'), icon: 'share' })
-    if (entry.kind === 'image' && !entry.is_dir) {
+    if (entry.kind === 'image' && !isFolderEntry(entry)) {
       items.push({ id: 'directLink', label: t('files.menu.directLink'), icon: 'link' })
     }
   }
@@ -573,7 +573,7 @@ function downloadSelected() {
 
 /** 多选下载的唯一出口：1 个文件直接存盘，其余（含目录）合成一个 zip */
 function runBulkDownload(targets: EntryInfo[]) {
-  if (targets.length === 1 && !targets[0].is_dir) {
+  if (targets.length === 1 && !isFolderEntry(targets[0])) {
     triggerDownload(filesApi.rawUrl(targets[0].path, { download: true }))
   } else {
     triggerDownload(filesApi.archiveUrl(targets.map((entry) => entry.path)))
@@ -1194,11 +1194,11 @@ async function uploadChunked(file: File, dir: string, task: UploadTask): Promise
 // 才把文件夹提到前面，并显示「文件夹 / 文件」两个独立区块。
 const displayEntries = computed(() => searchResults.value ?? entries.value)
 const gridEntries = computed(() =>
-  [...displayEntries.value].sort((a, b) => Number(b.is_dir) - Number(a.is_dir)),
+  [...displayEntries.value].sort((a, b) => Number(isFolderEntry(b)) - Number(isFolderEntry(a))),
 )
 /** FileBrowser mosaic 横卡网格专用的通栏分组标题 */
-function groupTitleFor(entry: { is_dir: boolean }): string {
-  return entry.is_dir ? t('files.sections.folders') : t('files.sections.files')
+function groupTitleFor(entry: EntryInfo): string {
+  return isFolderEntry(entry) ? t('files.sections.folders') : t('files.sections.files')
 }
 const isSearching = computed(() => searchResults.value !== null)
 
@@ -1851,7 +1851,7 @@ function markThumbFailed(path: string) {
 
 /** 图片与视频都能出真缩略图（视频由后端 ffmpeg 抽首帧，v2.8） */
 function hasThumb(entry: EntryInfo) {
-  return !entry.is_dir && (entry.kind === 'image' || entry.kind === 'video')
+  return !isFolderEntry(entry) && (entry.kind === 'image' || entry.kind === 'video')
 }
 
 function closePreview() {
@@ -1883,7 +1883,7 @@ function toLightboxItem(entry: EntryInfo): LightboxItem {
 
 /** 灯箱的兄弟列表：当前目录（或搜索结果）里同类型的媒体，双击即可左右切换 */
 function mediaSiblings(): EntryInfo[] {
-  return displayEntries.value.filter((item) => !item.is_dir && VIEWABLE_KINDS.has(item.kind))
+  return displayEntries.value.filter((item) => !isFolderEntry(item) && VIEWABLE_KINDS.has(item.kind))
 }
 
 function openMediaViewer(entry: EntryInfo) {
@@ -2107,6 +2107,17 @@ function linkBroken(entry: EntryInfo): boolean {
 /** 软链接指向目录：按目录渲染（可进入），图标叠快捷方式箭头 */
 function linkToDir(entry: EntryInfo): boolean {
   return Boolean(entry.is_symlink) && entry.target_is_dir === true
+}
+
+/**
+ * 目录语义：真实目录，或目标解析为目录的软链接。
+ *
+ * lstat 下软链接自身的 `is_dir` 永远是 false，目标类型只在 `target_is_dir`；
+ * 分组、大小占位、缩略图与菜单都必须按目标类型判断，否则 Nas 这类
+ * 目录链接会掉进「文件」区块并显示 0 B（FileBrowser 同口径：跟随目标）。
+ */
+function isFolderEntry(entry: EntryInfo): boolean {
+  return entry.is_dir || linkToDir(entry)
 }
 
 function iconFor(entry: EntryInfo) {
@@ -3425,7 +3436,7 @@ onBeforeUnmount(() => {
                   <!-- FileBrowser 卡片第二行：文件夹只有时间，文件是「大小 · 时间」 -->
                   <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted">
                     {{
-                      entry.is_dir
+                      isFolderEntry(entry)
                         ? formatTime(entry.modified)
                         : `${formatSize(entry.size)} · ${formatTime(entry.modified)}`
                     }}
@@ -3580,7 +3591,7 @@ onBeforeUnmount(() => {
                 </span>
               </span>
               <span class="w-[20%] shrink-0 text-right text-muted whitespace-nowrap">
-                {{ entry.is_dir ? '—' : formatSize(entry.size) }}
+                {{ isFolderEntry(entry) ? '—' : formatSize(entry.size) }}
               </span>
               <span class="hidden w-[24%] shrink-0 text-right text-muted whitespace-nowrap sm:block">
                 {{ formatTime(entry.modified) }}
