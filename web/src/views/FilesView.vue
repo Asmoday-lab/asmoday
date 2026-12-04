@@ -20,6 +20,7 @@ import { useI18n } from 'vue-i18n'
 import { useMediaQuery } from '@vueuse/core'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
+import type { IconName } from '../components/icons'
 import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
 import FileOpsDialogs, { type FileOpDone } from '../components/FileOpsDialogs.vue'
 import FilePreviewPane from '../components/FilePreviewPane.vue'
@@ -718,7 +719,7 @@ type ViewMode = 'list' | 'grid' | 'gallery'
 // 图标显示「点击后将进入的视图」（FileBrowser 的 viewIcon 同一思路），
 // 而不是当前视图——按钮含义始终是「下一步去哪」。
 const VIEW_ORDER: readonly ViewMode[] = ['list', 'grid', 'gallery']
-const VIEW_NEXT_ICON: Record<ViewMode, string> = { list: 'grid', grid: 'image', gallery: 'rows' }
+const VIEW_NEXT_ICON: Record<ViewMode, IconName> = { list: 'grid', grid: 'image', gallery: 'rows' }
 const savedView = localStorage.getItem('asmoday.files.view') as ViewMode | null
 const viewMode = ref<ViewMode>(savedView === 'list' || savedView === 'gallery' ? savedView : 'grid')
 const nextView = computed<ViewMode>(

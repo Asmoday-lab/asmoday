@@ -1343,7 +1343,9 @@ mod tests {
         let dir = scratch_dir("thumb-alias");
         let file = dir.join("a.jpg");
         fs::write(&file, b"x").unwrap();
-        let alias = dir.join("nested").join("..").join("a.jpg");
+        let nested = dir.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let alias = nested.join("..").join("a.jpg");
         assert_eq!(unit_dir(&dir, &file), unit_dir(&dir, &alias));
         let _ = fs::remove_dir_all(&dir);
     }
