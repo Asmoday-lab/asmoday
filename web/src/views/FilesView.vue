@@ -3700,7 +3700,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <!-- 键位提示挂在底栏（不占新位置）：鼠标用户第一次也能发现 F2 / Delete / 拖拽 -->
-          <span v-if="!coarsePointer" class="hidden truncate pl-3 text-[11px] md:inline">
+          <span v-if="!coarsePointer" class="hidden truncate pl-3 text-[11px] xl:inline">
             {{ t('files.keys.hint') }}
           </span>
         </div>
