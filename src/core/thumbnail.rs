@@ -754,10 +754,9 @@ impl Thumbnailer {
                             &tmp,
                             width,
                             format,
-                        ) {
-                            if let Some(done) = finish(format, tmp) {
-                                return Some(done);
-                            }
+                        ) && let Some(done) = finish(format, tmp)
+                        {
+                            return Some(done);
                         }
                     }
                 }

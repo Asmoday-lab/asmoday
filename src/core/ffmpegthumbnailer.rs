@@ -105,12 +105,11 @@ pub fn probe_version(bin: &Path) -> Option<String> {
 fn parse_version(text: &str) -> Option<String> {
     text.split_whitespace()
         .map(|token| token.trim_matches(|c: char| !c.is_ascii_digit() && c != '.'))
-        .filter(|token| {
+        .rfind(|token| {
             !token.is_empty()
                 && token.contains('.')
                 && token.chars().all(|c| c.is_ascii_digit() || c == '.')
         })
-        .next_back()
         .map(str::to_string)
 }
 
