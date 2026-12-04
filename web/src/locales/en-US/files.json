@@ -6,7 +6,7 @@
   "roots": {
     "title": "Mounts",
     "implicit": "Working directory",
-    "implicitHint": "No [[system.mounts]] configured; the executable's directory is used as a fallback root",
+    "implicitHint": "No [[system.mounts]] configured; the process working directory is used as a fallback root",
     "refresh": "Refresh mounts",
     "browse": "Browse files",
     "unavailable": "Path unavailable",

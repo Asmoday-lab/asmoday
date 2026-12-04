@@ -650,10 +650,23 @@ fn normalize_mount_path(raw: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// 配置路径解析：环境变量优先，否则落到工作目录下的 config.toml。
+/// 运行时根目录：二进制所在目录。
+///
+/// 配置、数据库、日志、缩略图缓存都默认放这里，避免从工程根启动时把
+/// `config.toml` / `data/` 写进仓库。取不到 exe 路径时退回进程 cwd。
+pub fn runtime_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .filter(|dir| dir.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 pub fn resolve_path() -> PathBuf {
     match std::env::var(ENV_CONFIG_PATH) {
         Ok(raw) if !raw.trim().is_empty() => PathBuf::from(raw),
-        _ => PathBuf::from(CONFIG_FILENAME),
+        _ => runtime_dir().join(CONFIG_FILENAME),
     }
 }
 
