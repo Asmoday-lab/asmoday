@@ -118,6 +118,78 @@ pub async fn test_ffmpeg(
     (StatusCode::OK, Json(body)).into_response()
 }
 
+/// `GET /api/system/thumbnailer-status`
+pub async fn thumbnailer_status(State(state): State<AppState>) -> Response {
+    let configured = {
+        let config = state.config.read().await;
+        config.media.ffmpegthumbnailer_path.clone()
+    };
+
+    let resolved = crate::core::ffmpegthumbnailer::resolve(&configured);
+    let body = probe_thumbnailer(resolved.path, resolved.source).await;
+    (StatusCode::OK, Json(body)).into_response()
+}
+
+/// `POST /api/system/test-thumbnailer`
+///
+/// 与 `test_ffmpeg` 同口径：只测用户填的那一条，不回落。
+pub async fn test_thumbnailer(
+    State(_state): State<AppState>,
+    _admin: AdminUser,
+    body: Option<Json<TestPayload>>,
+) -> Response {
+    let path = body.map(|Json(payload)| payload.path).unwrap_or_default();
+
+    if path.trim().is_empty() {
+        return thumbnailer_status(State(_state)).await;
+    }
+
+    let candidate = crate::core::ffmpegthumbnailer::executable(&path);
+    let body = probe_thumbnailer(Some(candidate), ffmpeg::FfmpegSource::Config).await;
+    (StatusCode::OK, Json(body)).into_response()
+}
+
+/// 探测 ffmpegthumbnailer 版本；返回结构与 FFmpeg 探测保持一致，
+/// 前端可以复用同一个徽章 / 来源文案（`webp_support` 对它无意义，固定 false）。
+async fn probe_thumbnailer(
+    path: Option<std::path::PathBuf>,
+    source: ffmpeg::FfmpegSource,
+) -> serde_json::Value {
+    let Some(bin) = path else {
+        return json!({
+            "status": "missing",
+            "version": null,
+            "path": null,
+            "source": source.as_str(),
+            "webp_support": false,
+        });
+    };
+
+    let probe_path = bin.clone();
+    let version = tokio::task::spawn_blocking(move || {
+        crate::core::ffmpegthumbnailer::probe_version(&probe_path)
+    })
+    .await
+    .unwrap_or(None);
+
+    match version {
+        Some(version) => json!({
+            "status": "ok",
+            "version": version,
+            "path": bin.display().to_string(),
+            "source": source.as_str(),
+            "webp_support": false,
+        }),
+        None => json!({
+            "status": "missing",
+            "version": null,
+            "path": bin.display().to_string(),
+            "source": source.as_str(),
+            "webp_support": false,
+        }),
+    }
+}
+
 /// 在阻塞线程里跑 `-version` / `-encoders`，把结果拼成前端约定的结构。
 ///
 /// `webp_support` 决定缩略图与视频封面能否输出 WebP（设计文档 3.4 / 3.5）。
@@ -731,11 +803,17 @@ async fn run_rebuild(state: AppState) {
         }
     }
 
-    let configured = {
+    let (configured, configured_thumbnailer) = {
         let config = state.config.read().await;
-        config.media.ffmpeg_path.clone()
+        (
+            config.media.ffmpeg_path.clone(),
+            config.media.ffmpegthumbnailer_path.clone(),
+        )
     };
     let ffmpeg_bin = ffmpeg::resolve(&configured)
+        .path
+        .filter(|bin| bin.is_file());
+    let thumbnailer_bin = crate::core::ffmpegthumbnailer::resolve(&configured_thumbnailer)
         .path
         .filter(|bin| bin.is_file());
 
@@ -753,7 +831,13 @@ async fn run_rebuild(state: AppState) {
         // 而前端只请求 160/400 两档，产物一档都命中不到）
         let (outcome, fresh) = if is_video {
             match ffmpeg_bin.as_deref() {
-                Some(bin) => (state.thumbnails.video_poster(&path, bin, 400).await, None),
+                Some(bin) => (
+                    state
+                        .thumbnails
+                        .video_poster(&path, bin, thumbnailer_bin.as_deref(), 400)
+                        .await,
+                    None,
+                ),
                 None => (thumbnail::ThumbOutcome::Placeholder, None),
             }
         } else {

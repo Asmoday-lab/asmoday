@@ -104,6 +104,9 @@ thumb_cache_max_size_mb = 1024
 thumb_cache_max_age_days = 90
 # Optional FFmpeg path for video posters. Empty = env ASMODAY_FFMPEG_PATH, then PATH.
 ffmpeg_path = ""
+# Optional ffmpegthumbnailer for video posters. Empty = ASMODAY_FFMPEGTHUMBNAILER_PATH,
+# then PATH. Falls back to FFmpeg when missing or when extraction fails.
+ffmpegthumbnailer_path = ""
 # Per-file upload limit (MiB). 0 = only limited by disk space.
 upload_max_size_mb = 0
 # Chunk size (MiB) for resumable uploads; larger files use tus. 0 = single PUT.
@@ -250,6 +253,9 @@ pub struct MediaConfig {
     /// 外部 FFmpeg 可执行文件路径（设计文档 3.5 优先级 1）。
     /// 留空则依次读取 `ASMODAY_FFMPEG_PATH` 与系统 `PATH`。
     pub ffmpeg_path: String,
+    /// 可选 ffmpegthumbnailer 可执行文件路径：视频封面优先用它，
+    /// 留空则依次读取 `ASMODAY_FFMPEGTHUMBNAILER_PATH` 与系统 `PATH`。
+    pub ffmpegthumbnailer_path: String,
     /// 单文件上传上限（MiB）。0 = 不限制，仅受磁盘空间约束（设计文档 3.2.3）
     pub upload_max_size_mb: u64,
     /// 分块上传片大小（MiB），0 = 关闭分块（设计文档 3.2.3.1）
@@ -279,6 +285,7 @@ impl Default for MediaConfig {
             thumb_preheat_days: default_preheat_days(),
             thumb_preheat_per_scan: default_preheat_per_scan(),
             ffmpeg_path: String::new(),
+            ffmpegthumbnailer_path: String::new(),
             upload_max_size_mb: 0,
             upload_chunk_size_mb: 10,
             index_scan_interval_secs: 300,

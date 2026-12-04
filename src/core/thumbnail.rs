@@ -23,6 +23,7 @@ use sha1::{Digest, Sha1};
 use tokio::sync::Semaphore;
 
 use crate::core::ffmpeg::{self, Capabilities, PosterFormat};
+use crate::core::ffmpegthumbnailer;
 
 /// 缩略图并发生成的硬上限。
 ///
@@ -652,11 +653,18 @@ impl Thumbnailer {
     ///
     /// 与图片缩略图共用缓存目录、`stamp` 判据、per-key 锁和信号量；
     /// 输出格式优先 WebP → JPEG → PNG，按该构建实际拥有的编码器逐级降级。
-    pub async fn video_poster(&self, path: &Path, bin: &Path, width: u32) -> ThumbOutcome {
+    pub async fn video_poster(
+        &self,
+        path: &Path,
+        bin: &Path,
+        thumbnailer: Option<&Path>,
+        width: u32,
+    ) -> ThumbOutcome {
         let (len, mtime) = Self::source_stamp(path);
         self.video_poster_prepared(
             path,
             bin,
+            thumbnailer,
             width,
             Self::poster_fingerprint_from(len, mtime),
             is_fresh_write_parts(len, mtime),
@@ -669,6 +677,7 @@ impl Thumbnailer {
         &self,
         path: &Path,
         bin: &Path,
+        thumbnailer: Option<&Path>,
         width: u32,
         fp: String,
         fresh_write: bool,
@@ -710,20 +719,55 @@ impl Thumbnailer {
         let target_dir = dir.clone();
         let fp_for_task = fp.clone();
         let ffmpeg_bin = bin.to_path_buf();
+        let thumbnailer_bin = thumbnailer.map(Path::to_path_buf);
         let caps = Arc::clone(&self.caps);
 
         // 截帧链路限时：ffmpeg 卡在坏文件/慢盘上不能永远等
         let work = tokio::spawn(async move {
             let produced = tokio::task::spawn_blocking(move || {
-                let supports = capabilities(&caps, &ffmpeg_bin);
                 std::fs::create_dir_all(&target_dir).ok()?;
+
+                // 先写带扩展名的临时文件，成功后再改名成无扩展名的缓存名
+                //（`960p-webp`），避免缓存文件被当成图片再次缩略。
+                let finish = |format: PosterFormat, tmp: PathBuf| {
+                    let final_path =
+                        target_dir.join(format!("{fp_for_task}-{width}p-{}", format.extension()));
+                    if std::fs::rename(&tmp, &final_path).is_err() {
+                        let _ = std::fs::remove_file(&tmp);
+                        return None;
+                    }
+                    let keep = format!("{fp_for_task}-");
+                    Self::prune_stale(&target_dir, &keep);
+                    std::fs::read(&final_path)
+                        .ok()
+                        .map(|bytes| (bytes, format.mime()))
+                };
+
+                // 优先 ffmpegthumbnailer：默认 seek 10%，比固定 1 秒更不容易截到黑帧。
+                // 它不支持 WebP，只尝试 JPEG / PNG；失败继续走 FFmpeg。
+                if let Some(thumbnailer) = thumbnailer_bin.as_deref() {
+                    for format in [PosterFormat::Jpeg, PosterFormat::Png] {
+                        let tmp = temp_path(&target_dir, format.extension());
+                        if ffmpegthumbnailer::extract_poster(
+                            thumbnailer,
+                            &source,
+                            &tmp,
+                            width,
+                            format,
+                        ) {
+                            if let Some(done) = finish(format, tmp) {
+                                return Some(done);
+                            }
+                        }
+                    }
+                }
+
+                let supports = capabilities(&caps, &ffmpeg_bin);
                 for format in ffmpeg::POSTER_FORMATS {
                     // 没有 libwebp 就别浪费一次进程启动
                     if format == PosterFormat::Webp && !supports.webp {
                         continue;
                     }
-                    // FFmpeg 靠扩展名判封装格式：只能先写带扩展名的临时文件，成功后再改名成
-                    // 无扩展名的缓存名（`960p-webp`），避免缓存文件被当成图片再次缩略。
                     let tmp = temp_path(&target_dir, format.extension());
                     // 先试 1 秒（避开片头黑帧），极短视频截不到就退回第 0 帧
                     let ok = ffmpeg::extract_poster(&ffmpeg_bin, &source, &tmp, 1, width, format)
@@ -732,16 +776,8 @@ impl Thumbnailer {
                         let _ = std::fs::remove_file(&tmp);
                         continue;
                     }
-                    let final_path =
-                        target_dir.join(format!("{fp_for_task}-{width}p-{}", format.extension()));
-                    if std::fs::rename(&tmp, &final_path).is_err() {
-                        let _ = std::fs::remove_file(&tmp);
-                        continue;
-                    }
-                    let keep = format!("{fp_for_task}-");
-                    Self::prune_stale(&target_dir, &keep);
-                    if let Ok(bytes) = std::fs::read(&final_path) {
-                        return Some((bytes, format.mime()));
+                    if let Some(done) = finish(format, tmp) {
+                        return Some(done);
                     }
                 }
                 None

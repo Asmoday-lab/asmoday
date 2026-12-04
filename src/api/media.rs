@@ -494,6 +494,17 @@ pub async fn thumb(
             .path
             .filter(|bin| bin.is_file())
     };
+    // 可选：视频封面优先用 ffmpegthumbnailer（默认 seek 10%、可读内嵌封面），
+    // 失败自动回退上面的 FFmpeg。
+    let thumbnailer_bin = {
+        let configured = {
+            let config = state.config.read().await;
+            config.media.ffmpegthumbnailer_path.clone()
+        };
+        crate::core::ffmpegthumbnailer::resolve(&configured)
+            .path
+            .filter(|bin| bin.is_file())
+    };
 
     let (outcome, fresh) = match kind {
         "image" => {
@@ -508,16 +519,17 @@ pub async fn thumb(
                 .await
         }
         "video" => {
-            // 影视库封面：靠外部可选 FFmpeg 截首帧（设计文档 3.4）；
-            // 未配置或截帧失败一律回占位图，绝不阻塞列表渲染
-            let outcome = match ffmpeg_bin {
+            // 影视库封面：优先 ffmpegthumbnailer，回退到外部 FFmpeg 截首帧；
+            // 两个都不可用或失败一律回占位图，绝不阻塞列表渲染
+            let outcome = match ffmpeg_bin.as_deref() {
                 Some(bin) => {
                     // 指纹与「正在写盘」都用上面那份 metadata，不再重复 stat
                     state
                         .thumbnails
                         .video_poster_prepared(
                             &path,
-                            &bin,
+                            bin,
+                            thumbnailer_bin.as_deref(),
                             width,
                             Thumbnailer::poster_fingerprint_from(source_len, source_mtime),
                             crate::core::thumbnail::is_fresh_write_parts(source_len, source_mtime),

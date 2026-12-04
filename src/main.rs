@@ -1184,6 +1184,10 @@ fn protected_routes() -> Router<AppState> {
         .route("/api/system/backup", post(api::system::backup))
         .route("/api/system/ffmpeg-status", get(api::system::ffmpeg_status))
         .route(
+            "/api/system/thumbnailer-status",
+            get(api::system::thumbnailer_status),
+        )
+        .route(
             "/api/system/cleanup/thumbnails",
             post(api::system::cleanup_thumbnails),
         )
@@ -1222,6 +1226,10 @@ fn protected_routes() -> Router<AppState> {
             post(api::system::preheat_stop),
         )
         .route("/api/system/test-ffmpeg", post(api::system::test_ffmpeg))
+        .route(
+            "/api/system/test-thumbnailer",
+            post(api::system::test_thumbnailer),
+        )
         .route("/api/auth/password", post(api::auth::change_password))
         // 用户管理（v4.9.24 多用户）：AdminUser 提取器拦非管理员
         .route(

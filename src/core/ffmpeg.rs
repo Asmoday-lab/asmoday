@@ -13,7 +13,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// 探测类调用（version / encoders / -i）的超时。
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 截首帧的超时：NAS 上读大文件头 + 定位关键帧可以很慢，但不能无限慢。
 pub(crate) const POSTER_TIMEOUT: Duration = Duration::from_secs(15);
 /// WebP 编码（stdin 喂 RGBA）的超时。

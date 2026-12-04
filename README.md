@@ -160,7 +160,8 @@ host = "127.0.0.1"        # 默认只监听本机；要局域网访问改成 0.0
 port = 4242
 
 [media]
-ffmpeg_path = ""            # 留空则从 PATH 探测，仅用于截取视频首帧
+ffmpeg_path = ""            # 留空则从 PATH 探测；FFmpeg 或 jellyfin-ffmpeg 均可
+ffmpegthumbnailer_path = "" # 可选：视频封面优先用它，失败回退 FFmpeg
 thumb_cache_max_size_mb = 1024
 
 [[system.mounts]]
@@ -224,7 +225,7 @@ WebDAV 只认令牌。到「设置 → 安全」建一个，客户端用户名�
 播放交给浏览器解码，项目不做转码。HEVC / AV1 等编码能否播放取决于浏览器与系统解码器。
 
 **缩略图一直是占位图？**
-视频首帧需要外部 FFmpeg：在设置里填入 `ffmpeg_path`，或让 `ffmpeg` 出现在 `PATH` 中。图片缩略图不依赖 FFmpeg。
+视频封面需要外部 FFmpeg：在设置里填入 `ffmpeg_path`（标准 FFmpeg 或 jellyfin-ffmpeg 均可），或让 `ffmpeg` 出现在 `PATH` 中。装了 `ffmpegthumbnailer` 时可在设置里填它的路径，封面会优先用它截帧（默认 10% 位置、支持内嵌封面），失败自动回退 FFmpeg。图片缩略图不依赖 FFmpeg。
 
 **复制 / 移动提示超出限制？**
 默认单次上限 100 个选中条目与 2 GiB，可在 `[server.limits]` 调整；更大的任务请在终端里用 `cp` / `mv`。

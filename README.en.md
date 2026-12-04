@@ -163,7 +163,8 @@ host = "127.0.0.1"          # loopback by default; 0.0.0.0 / :: for LAN access
 port = 4242
 
 [media]
-ffmpeg_path = ""            # empty = detect from PATH; used only for video first frames
+ffmpeg_path = ""            # empty = detect from PATH; FFmpeg or jellyfin-ffmpeg
+ffmpegthumbnailer_path = "" # optional: preferred for video posters, falls back to FFmpeg
 thumb_cache_max_size_mb = 1024
 
 [[system.mounts]]
@@ -227,7 +228,7 @@ Override it with `asmoday -p 8080`, or change `[server].port`.
 Playback is decoded by the browser; there is no transcoding. Whether HEVC / AV1 works depends on the browser and the system decoders.
 
 **Thumbnails stay as placeholders.**
-Video covers need an external FFmpeg — set `ffmpeg_path` or put `ffmpeg` on `PATH`. Image thumbnails do not need it.
+Video covers need an external FFmpeg — set `ffmpeg_path` (standard FFmpeg or jellyfin-ffmpeg), or put `ffmpeg` on `PATH`. If `ffmpegthumbnailer` is installed, set its path in Settings and posters prefer it (10% seek, embedded cover support), falling back to FFmpeg on failure. Image thumbnails do not need it.
 
 **Copy or move says it exceeds the limit.**
 The default cap is 100 selected items and 2 GiB per operation, adjustable under `[server.limits]`. Larger jobs belong in the terminal with `cp` / `mv`.

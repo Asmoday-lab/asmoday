@@ -34,6 +34,13 @@ export const systemApi = {
     return (await res.json()) as FfmpegInfo
   },
 
+  /** 探测可选的 ffmpegthumbnailer（找不到不影响使用，会回退 FFmpeg） */
+  async thumbnailerStatus(): Promise<FfmpegInfo> {
+    const res = await fetch('/api/system/thumbnailer-status')
+    if (!res.ok) throw new ApiError(res.status, await readApiError(res))
+    return (await res.json()) as FfmpegInfo
+  },
+
   /** 启动预生成：把最近 N 天的图片提前渲好（幂等，已生成的会跳过） */
   async preheatStart(): Promise<void> {
     const res = await fetch('/api/system/preheat-thumbnails', { method: 'POST' })
@@ -56,6 +63,17 @@ export const systemApi = {
   /** 只测指定路径；留空则等价于探测当前生效的那个 */
   async testFfmpeg(path: string): Promise<FfmpegInfo> {
     const res = await fetch('/api/system/test-ffmpeg', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    })
+    if (!res.ok) throw new ApiError(res.status, await readApiError(res))
+    return (await res.json()) as FfmpegInfo
+  },
+
+  /** 只测 ffmpegthumbnailer 路径；留空等价于探测当前生效的那个 */
+  async testThumbnailer(path: string): Promise<FfmpegInfo> {
+    const res = await fetch('/api/system/test-thumbnailer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path }),

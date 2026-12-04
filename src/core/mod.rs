@@ -9,6 +9,7 @@ pub mod cover_cache;
 pub mod dir_cache;
 pub mod download;
 pub mod ffmpeg;
+pub mod ffmpegthumbnailer;
 pub mod fs;
 pub mod fs_kind;
 pub mod fs_ops;

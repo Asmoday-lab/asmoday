@@ -103,6 +103,7 @@ interface MediaSettings {
   thumb_cache_max_size_mb: number
   thumb_cache_max_age_days: number
   ffmpeg_path: string
+  ffmpegthumbnailer_path: string
 }
 
 interface AppConfig {
@@ -125,6 +126,7 @@ const MEDIA_DEFAULTS: MediaSettings = {
   thumb_cache_max_size_mb: 1024,
   thumb_cache_max_age_days: 90,
   ffmpeg_path: '',
+  ffmpegthumbnailer_path: '',
 }
 
 type Tab = 'general' | 'media' | 'security' | 'advanced'
@@ -227,6 +229,8 @@ const cache = ref<CacheStats | null>(null)
 const cacheBusy = ref(false)
 const ffmpeg = ref<FfmpegInfo | null>(null)
 const ffmpegTesting = ref(false)
+const thumbnailer = ref<FfmpegInfo | null>(null)
+const thumbnailerTesting = ref(false)
 
 const ffmpegBadge = computed(() => {
   const info = ffmpeg.value
@@ -236,8 +240,16 @@ const ffmpegBadge = computed(() => {
     : { text: t('settings.media.ffmpegMissing'), ok: false }
 })
 
-const ffmpegSourceLabel = computed(() => {
-  const source = (ffmpeg.value?.source ?? 'none') as FfmpegSource
+const thumbnailerBadge = computed(() => {
+  const info = thumbnailer.value
+  if (!info) return { text: '…', ok: false }
+  return info.status === 'ok'
+    ? { text: t('settings.media.ffmpegDetected', { version: info.version ?? '?' }), ok: true }
+    : { text: t('settings.media.thumbnailerMissing'), ok: false }
+})
+
+function sourceLabel(info: FfmpegInfo | null): string {
+  const source = (info?.source ?? 'none') as FfmpegSource
   const map: Record<FfmpegSource, string> = {
     config: t('settings.media.sourceConfig'),
     env: t('settings.media.sourceEnv'),
@@ -245,7 +257,10 @@ const ffmpegSourceLabel = computed(() => {
     none: t('settings.media.sourceNone'),
   }
   return map[source]
-})
+}
+
+const ffmpegSourceLabel = computed(() => sourceLabel(ffmpeg.value))
+const thumbnailerSourceLabel = computed(() => sourceLabel(thumbnailer.value))
 
 async function loadCache() {
   try {
@@ -256,11 +271,12 @@ async function loadCache() {
 }
 
 async function loadFfmpeg() {
-  try {
-    ffmpeg.value = await systemApi.ffmpegStatus()
-  } catch {
-    ffmpeg.value = null
-  }
+  const [ffmpegInfo, thumbnailerInfo] = await Promise.allSettled([
+    systemApi.ffmpegStatus(),
+    systemApi.thumbnailerStatus(),
+  ])
+  ffmpeg.value = ffmpegInfo.status === 'fulfilled' ? ffmpegInfo.value : null
+  thumbnailer.value = thumbnailerInfo.status === 'fulfilled' ? thumbnailerInfo.value : null
 }
 
 async function clearCache() {
@@ -298,6 +314,28 @@ async function testFfmpeg() {
     showToast(err instanceof Error ? err.message : t('settings.media.testFailed'))
   } finally {
     ffmpegTesting.value = false
+  }
+}
+
+/** 测试 ffmpegthumbnailer 路径；语义与 testFfmpeg 一致，不回落 */
+async function testThumbnailer() {
+  const path = draft.value?.media.ffmpegthumbnailer_path.trim() ?? ''
+  if (!path) {
+    showToast(t('settings.media.testEmpty'))
+    return
+  }
+  thumbnailerTesting.value = true
+  try {
+    const info = await systemApi.testThumbnailer(path)
+    if (info.status === 'ok') {
+      showToast(t('settings.media.testOk', { version: info.version ?? '?' }))
+    } else {
+      showToast(t('settings.media.testFailed'))
+    }
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : t('settings.media.testFailed'))
+  } finally {
+    thumbnailerTesting.value = false
   }
 }
 
@@ -1166,6 +1204,47 @@ onBeforeUnmount(() => {
           </div>
         </label>
         <p class="mt-2 text-[12px] text-muted">{{ t('settings.media.ffmpegPathHint') }}</p>
+
+        <div class="my-5 border-t border-line" />
+
+        <div class="mb-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <p class="text-sm font-semibold text-ink">{{ t('settings.media.thumbnailer') }}</p>
+            <span
+              class="rounded-full px-2 py-0.5 text-[11px]"
+              :class="thumbnailerBadge.ok ? 'bg-emerald-500/15 fg-ok' : 'bg-elevated text-muted'"
+            >
+              {{ thumbnailerBadge.text }}
+            </span>
+          </div>
+          <p v-if="thumbnailer?.path" class="mt-1 truncate font-mono text-[11px] text-muted">
+            {{ thumbnailer.path }} ·
+            {{ t('settings.media.ffmpegSource', { source: thumbnailerSourceLabel }) }}
+          </p>
+        </div>
+
+        <label class="block">
+          <span class="mb-1 block text-[12px] text-muted">{{
+            t('settings.media.thumbnailerPath')
+          }}</span>
+          <div class="flex gap-2">
+            <input
+              v-if="draft"
+              v-model="draft.media.ffmpegthumbnailer_path"
+              placeholder="/usr/bin/ffmpegthumbnailer"
+              class="min-w-0 flex-1 rounded-lg h-10 border border-line bg-elevated px-3 font-mono text-xs text-ink outline-none focus:border-accent"
+            />
+            <button
+              class="shrink-0 rounded-lg border border-line px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent/50 disabled:opacity-50"
+              :disabled="thumbnailerTesting"
+              @click="testThumbnailer"
+            >
+              {{ thumbnailerTesting ? t('settings.media.testing') : t('settings.media.test') }}
+            </button>
+          </div>
+        </label>
+        <p class="mt-2 text-[12px] text-muted">{{ t('settings.media.thumbnailerPathHint') }}</p>
+
         <p class="mt-1 text-[12px] fg-warn/80">{{ t('settings.media.note') }}</p>
       </div>
 
