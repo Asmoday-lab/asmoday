@@ -108,8 +108,4 @@ mod tests {
         assert_eq!(parse_version("2.3.0").as_deref(), Some("2.3.0"));
         assert_eq!(parse_version("no version"), None);
     }
-
-    // 目录 → 可执行文件的补全已收敛到 `core::media_tools::resolve_input`，
-    // 这里只保留版本号解析的用例。
-
 }
