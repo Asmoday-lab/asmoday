@@ -23,7 +23,8 @@ use serde_json::json;
 
 use super::auth::AdminUser;
 use crate::AppState;
-use crate::core::{ffmpeg, fs, fs_ops, media_index, path_guard, thumbnail};
+use crate::core::media_tools::ToolKind;
+use crate::core::{ffmpeg, fs, fs_ops, media_index, media_tools, path_guard, thumbnail};
 
 /// 批量重建缩略图的进度（进程内单份，重启即清零）
 #[derive(Debug, Clone, Default, Serialize)]
@@ -78,16 +79,48 @@ const REBUILD_SCAN_LIMIT: usize = 5000;
 /// 否则生成的图与浏览时请求的键不同，等于白跑。
 const PREHEAT_WIDTH: u32 = 400;
 
-/// `GET /api/system/ffmpeg-status`
-pub async fn ffmpeg_status(State(state): State<AppState>) -> Response {
-    let configured = {
+/// `GET /api/system/media-tools`
+///
+/// 设置页只有一个「工具路径」，所以状态也只要一个接口：它告诉前端
+/// 谁在处理封面（`cover`）、FFmpeg 是否可用（`ffmpeg`，决定 WebP），
+/// 以及填进去的那条路径到底是什么工具（`explicit`）。
+pub async fn media_tools_status(State(state): State<AppState>) -> Response {
+    let tools = {
         let config = state.config.read().await;
-        config.media.ffmpeg_path.clone()
+        media_tools::resolve(&config.media)
     };
 
-    let resolved = ffmpeg::resolve(&configured);
-    let body = probe(resolved.path, resolved.source).await;
-    (StatusCode::OK, Json(body)).into_response()
+    let explicit = match tools.explicit.clone() {
+        Some(tool) => probe_explicit(tool).await,
+        None => serde_json::Value::Null,
+    };
+
+    let ffmpeg_body = {
+        let source = match &tools.ffmpeg {
+            Some(bin) => tools.source_of(bin),
+            None => ffmpeg::FfmpegSource::None,
+        };
+        probe(tools.ffmpeg.clone(), source).await
+    };
+
+    let cover = match tools.cover() {
+        Some((kind, bin)) => {
+            let bin = bin.to_path_buf();
+            let source = tools.source_of(&bin);
+            probe_kind(kind, bin, source).await
+        }
+        None => serde_json::Value::Null,
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "explicit": explicit,
+            "cover": cover,
+            "ffmpeg": ffmpeg_body,
+        })),
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -97,56 +130,90 @@ pub struct TestPayload {
     pub path: String,
 }
 
-/// `POST /api/system/test-ffmpeg`
+/// `POST /api/system/test-media-tool`
 ///
-/// 只测用户填的那一条（不回落），这样「该路径不可用」才是准确结论。
-pub async fn test_ffmpeg(
-    State(_state): State<AppState>,
+/// 只测用户填的那一条（不回落），并回告它到底是 FFmpeg 还是
+/// ffmpegthumbnailer —— 前端一个输入框收两种工具，靠这个接口认身份。
+pub async fn test_media_tool(
+    State(state): State<AppState>,
     _admin: AdminUser,
     body: Option<Json<TestPayload>>,
 ) -> Response {
     let path = body.map(|Json(payload)| payload.path).unwrap_or_default();
-
     if path.trim().is_empty() {
-        // 空路径等价于「测当前生效的那个」，语义最不容易被误解
-        return ffmpeg_status(State(_state)).await;
+        // 空路径等价于「测当前生效的那个」
+        return media_tools_status(State(state)).await;
     }
 
-    // 允许直接填目录（安装包解压出来常是 `...\ffmpeg\bin`）
-    let candidate = ffmpeg::executable(&path);
-    let body = probe(Some(candidate), ffmpeg::FfmpegSource::Config).await;
-    (StatusCode::OK, Json(body)).into_response()
+    let bin = media_tools::resolve_input(&path);
+    let probe_path = bin.clone();
+    let (kind, version) = tokio::task::spawn_blocking(move || {
+        let kind = media_tools::detect(&probe_path);
+        let version = match kind {
+            Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
+            Some(ToolKind::Thumbnailer) => {
+                crate::core::ffmpegthumbnailer::probe_version(&probe_path)
+            }
+            None => None,
+        };
+        (kind, version)
+    })
+    .await
+    .unwrap_or((None, None));
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "status": if kind.is_some() { "ok" } else { "invalid" },
+            "kind": kind.map(|kind| kind.as_str()),
+            "version": version,
+            "path": bin.display().to_string(),
+            "source": "config",
+        })),
+    )
+        .into_response()
 }
 
-/// `GET /api/system/thumbnailer-status`
-pub async fn thumbnailer_status(State(state): State<AppState>) -> Response {
-    let configured = {
-        let config = state.config.read().await;
-        config.media.ffmpegthumbnailer_path.clone()
+/// 探测显式路径：先认身份，再取版本；认不出来就是「该路径不可用」。
+async fn probe_explicit(tool: media_tools::ExplicitTool) -> serde_json::Value {
+    let probe_path = tool.path.clone();
+    let (kind, version) = tokio::task::spawn_blocking(move || {
+        let kind = media_tools::detect(&probe_path);
+        let version = match kind {
+            Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
+            Some(ToolKind::Thumbnailer) => {
+                crate::core::ffmpegthumbnailer::probe_version(&probe_path)
+            }
+            None => None,
+        };
+        (kind, version)
+    })
+    .await
+    .unwrap_or((None, None));
+
+    json!({
+        "status": if kind.is_some() { "ok" } else { "invalid" },
+        "kind": kind.map(|kind| kind.as_str()),
+        "version": version,
+        "path": tool.path.display().to_string(),
+        "source": tool.source.as_str(),
+    })
+}
+
+/// 探测某个工具并附上身份，供 `cover` / `explicit` 复用同一套结构。
+async fn probe_kind(
+    kind: ToolKind,
+    bin: PathBuf,
+    source: ffmpeg::FfmpegSource,
+) -> serde_json::Value {
+    let mut body = match kind {
+        ToolKind::Thumbnailer => probe_thumbnailer(Some(bin), source).await,
+        ToolKind::Ffmpeg => probe(Some(bin), source).await,
     };
-
-    let resolved = crate::core::ffmpegthumbnailer::resolve(&configured);
-    let body = probe_thumbnailer(resolved.path, resolved.source).await;
-    (StatusCode::OK, Json(body)).into_response()
-}
-
-/// `POST /api/system/test-thumbnailer`
-///
-/// 与 `test_ffmpeg` 同口径：只测用户填的那一条，不回落。
-pub async fn test_thumbnailer(
-    State(_state): State<AppState>,
-    _admin: AdminUser,
-    body: Option<Json<TestPayload>>,
-) -> Response {
-    let path = body.map(|Json(payload)| payload.path).unwrap_or_default();
-
-    if path.trim().is_empty() {
-        return thumbnailer_status(State(_state)).await;
+    if let Some(map) = body.as_object_mut() {
+        map.insert("kind".to_string(), json!(kind.as_str()));
     }
-
-    let candidate = crate::core::ffmpegthumbnailer::executable(&path);
-    let body = probe_thumbnailer(Some(candidate), ffmpeg::FfmpegSource::Config).await;
-    (StatusCode::OK, Json(body)).into_response()
+    body
 }
 
 /// 探测 ffmpegthumbnailer 版本；返回结构与 FFmpeg 探测保持一致，
@@ -587,11 +654,12 @@ async fn run_preheat_inner(state: &AppState, limit: Option<usize>) {
     const MAX_CANDIDATES: usize = 200_000;
     let batch_limit = limit.unwrap_or(MAX_CANDIDATES).min(MAX_CANDIDATES);
 
-    let (days, ffmpeg_path) = {
+    let (days, ffmpeg_bin) = {
         let config = state.config.read().await;
+        let tools = media_tools::resolve(&config.media);
         (
             config.media.thumb_preheat_days,
-            config.media.ffmpeg_path.clone(),
+            tools.ffmpeg.filter(|bin| bin.is_file()),
         )
     };
     let since = if days == 0 {
@@ -630,10 +698,6 @@ async fn run_preheat_inner(state: &AppState, limit: Option<usize>) {
         total,
         if days == 0 { 0 } else { days }
     );
-
-    let ffmpeg_bin = crate::core::ffmpeg::resolve(&ffmpeg_path)
-        .path
-        .filter(|bin| bin.is_file());
 
     // 共享任务队列：三个 worker 各自取一张，互不等待
     let queue = Arc::new(std::sync::Mutex::new(rows.into_iter()));
@@ -803,19 +867,14 @@ async fn run_rebuild(state: AppState) {
         }
     }
 
-    let (configured, configured_thumbnailer) = {
+    let (ffmpeg_bin, thumbnailer_bin) = {
         let config = state.config.read().await;
+        let tools = media_tools::resolve(&config.media);
         (
-            config.media.ffmpeg_path.clone(),
-            config.media.ffmpegthumbnailer_path.clone(),
+            tools.ffmpeg.filter(|bin| bin.is_file()),
+            tools.thumbnailer.filter(|bin| bin.is_file()),
         )
     };
-    let ffmpeg_bin = ffmpeg::resolve(&configured)
-        .path
-        .filter(|bin| bin.is_file());
-    let thumbnailer_bin = crate::core::ffmpegthumbnailer::resolve(&configured_thumbnailer)
-        .path
-        .filter(|bin| bin.is_file());
 
     for (path, is_video) in candidates {
         // 取消检查点：每张之间看一次，正在生成的那张会跑完

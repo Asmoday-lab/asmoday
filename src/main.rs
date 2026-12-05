@@ -1217,10 +1217,9 @@ fn protected_routes() -> Router<AppState> {
         .route("/api/system/health", get(api::system::health))
         // 数据库热备下载（设计文档 4.1）：高敏，需近期验证过密码
         .route("/api/system/backup", post(api::system::backup))
-        .route("/api/system/ffmpeg-status", get(api::system::ffmpeg_status))
         .route(
-            "/api/system/thumbnailer-status",
-            get(api::system::thumbnailer_status),
+            "/api/system/media-tools",
+            get(api::system::media_tools_status),
         )
         .route(
             "/api/system/cleanup/thumbnails",
@@ -1260,10 +1259,9 @@ fn protected_routes() -> Router<AppState> {
             "/api/system/preheat-thumbnails/stop",
             post(api::system::preheat_stop),
         )
-        .route("/api/system/test-ffmpeg", post(api::system::test_ffmpeg))
         .route(
-            "/api/system/test-thumbnailer",
-            post(api::system::test_thumbnailer),
+            "/api/system/test-media-tool",
+            post(api::system::test_media_tool),
         )
         .route("/api/auth/password", post(api::auth::change_password))
         // 用户管理（v4.9.24 多用户）：AdminUser 提取器拦非管理员

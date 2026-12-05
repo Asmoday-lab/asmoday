@@ -19,6 +19,7 @@ pub mod junk;
 pub mod locks;
 pub mod logging;
 pub mod media_index;
+pub mod media_tools;
 pub mod path_guard;
 pub mod prefix;
 pub mod reserved;

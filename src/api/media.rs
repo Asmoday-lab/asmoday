@@ -20,7 +20,6 @@ use serde_json::json;
 use crate::AppState;
 use crate::api::auth::AuthUser;
 use crate::core::config::MediaSymlinkScope;
-use crate::core::ffmpeg;
 use crate::core::fs::{self, FsError};
 use crate::core::media_index::{self, MediaIndex, Scope};
 use crate::core::thumbnail::{PLACEHOLDER_SVG, ThumbOutcome, Thumbnailer};
@@ -527,26 +526,16 @@ pub async fn thumb(
             .into_response();
     }
 
-    // 一次解析复用：图片缩略图用它编码 WebP（3.4），视频封面用它截首帧
-    let ffmpeg_bin = {
-        let configured = {
-            let config = state.config.read().await;
-            config.media.ffmpeg_path.clone()
-        };
-        ffmpeg::resolve(&configured)
-            .path
-            .filter(|bin| bin.is_file())
-    };
-    // 可选：视频封面优先用 ffmpegthumbnailer（默认 seek 10%、可读内嵌封面），
-    // 失败自动回退上面的 FFmpeg。
-    let thumbnailer_bin = {
-        let configured = {
-            let config = state.config.read().await;
-            config.media.ffmpegthumbnailer_path.clone()
-        };
-        crate::core::ffmpegthumbnailer::resolve(&configured)
-            .path
-            .filter(|bin| bin.is_file())
+    // 一次解析复用：图片缩略图用它编码 WebP（3.4），视频封面用它截首帧。
+    // 规则见 `core::media_tools`：填了路径就用填的，否则 thumbnailer 优先、
+    // FFmpeg 兜底。
+    let (ffmpeg_bin, thumbnailer_bin) = {
+        let config = state.config.read().await;
+        let tools = crate::core::media_tools::resolve(&config.media);
+        (
+            tools.ffmpeg.filter(|bin| bin.is_file()),
+            tools.thumbnailer.filter(|bin| bin.is_file()),
+        )
     };
 
     let (outcome, fresh) = match kind {

@@ -880,11 +880,10 @@ pub async fn stat(
                 .ok()
                 .flatten()
         } else if mime.starts_with("video/") {
-            let configured = crate::api::files::config_snapshot(&state)
-                .await
-                .media
-                .ffmpeg_path;
-            let bin = crate::core::ffmpeg::resolve(&configured).path;
+            let bin = crate::core::media_tools::resolve(
+                &crate::api::files::config_snapshot(&state).await.media,
+            )
+            .ffmpeg;
             match bin {
                 Some(bin) => {
                     let probe_path = path.clone();

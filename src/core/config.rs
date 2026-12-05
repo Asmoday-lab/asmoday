@@ -102,10 +102,12 @@ user_header = "Remote-User"
 # `thumb_cache_max_age_days`, or when the cache exceeds the ceiling.
 thumb_cache_max_size_mb = 1024
 thumb_cache_max_age_days = 90
-# Optional FFmpeg path for video posters. Empty = env ASMODAY_FFMPEG_PATH, then PATH.
+# External media tool: FFmpeg (WebP + poster fallback) or ffmpegthumbnailer
+# (better posters). A configured path is used as-is; empty = auto-detect, where
+# ffmpegthumbnailer wins if both are installed. Accepts a binary or its folder.
 ffmpeg_path = ""
-# Optional ffmpegthumbnailer for video posters. Empty = ASMODAY_FFMPEGTHUMBNAILER_PATH,
-# then PATH. Falls back to FFmpeg when missing or when extraction fails.
+# Legacy field: an ffmpegthumbnailer path set here is still honoured, but the
+# settings page now writes the single `ffmpeg_path` above.
 ffmpegthumbnailer_path = ""
 # Per-file upload limit (MiB). 0 = only limited by disk space.
 upload_max_size_mb = 0
@@ -250,11 +252,12 @@ pub struct MediaConfig {
     /// 每轮索引扫描后自动预生成多少张（0 = 关闭自动预生成）
     #[serde(default = "default_preheat_per_scan")]
     pub thumb_preheat_per_scan: usize,
-    /// 外部 FFmpeg 可执行文件路径（设计文档 3.5 优先级 1）。
-    /// 留空则依次读取 `ASMODAY_FFMPEG_PATH` 与系统 `PATH`。
+    /// 外部媒体工具路径：FFmpeg 或 ffmpegthumbnailer 都填这里，填什么用什么的。
+    /// 留空则自动探测（`ASMODAY_FFMPEG_PATH` / `ASMODAY_FFMPEGTHUMBNAILER_PATH`
+    /// → 系统 `PATH`），两个都在时 ffmpegthumbnailer 优先。
     pub ffmpeg_path: String,
-    /// 可选 ffmpegthumbnailer 可执行文件路径：视频封面优先用它，
-    /// 留空则依次读取 `ASMODAY_FFMPEGTHUMBNAILER_PATH` 与系统 `PATH`。
+    /// 兼容字段：老配置里单独填的 ffmpegthumbnailer 路径仍会被采纳
+    /// （优先级低于 `ffmpeg_path`）。设置页已不再单独暴露它。
     pub ffmpegthumbnailer_path: String,
     /// 单文件上传上限（MiB）。0 = 不限制，仅受磁盘空间约束（设计文档 3.2.3）
     pub upload_max_size_mb: u64,

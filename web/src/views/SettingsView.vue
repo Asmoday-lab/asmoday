@@ -21,8 +21,9 @@ import { authApi } from '../api/auth'
 import { cacheApi, type CacheStats } from '../api/media'
 import {
   systemApi,
-  type FfmpegInfo,
   type FfmpegSource,
+  type MediaToolInfo,
+  type MediaToolsInfo,
   type PreheatStatus,
 } from '../api/system'
 import { ApiError, readApiError } from '../lib/errors'
@@ -227,31 +228,52 @@ async function stopPreheat() {
 
 const cache = ref<CacheStats | null>(null)
 const cacheBusy = ref(false)
-const ffmpeg = ref<FfmpegInfo | null>(null)
-const ffmpegTesting = ref(false)
-const thumbnailer = ref<FfmpegInfo | null>(null)
+const mediaTools = ref<MediaToolsInfo | null>(null)
+const toolTesting = ref(false)
 
-const ffmpegBadge = computed(() => {
-  const info = ffmpeg.value
-  if (!info) return { text: '…', ok: false }
-  return info.status === 'ok'
-    ? { text: t('settings.media.ffmpegDetected', { version: info.version ?? '?' }), ok: true }
-    : { text: t('settings.media.ffmpegMissing'), ok: false }
+/** 工具显示名：后端只回 kind，名字由前端拼，避免两处各写一份 */
+function toolLabel(info: MediaToolInfo | null): string {
+  if (!info || info.status !== 'ok') return ''
+  const name = info.kind === 'thumbnailer' ? 'ffmpegthumbnailer' : 'FFmpeg'
+  return info.version ? `${name} v${info.version}` : name
+}
+
+/** 封面的实际执行者：thumbnailer 优先，其次 FFmpeg */
+const coverBadge = computed(() => {
+  const cover = mediaTools.value?.cover
+  if (!cover || cover.status !== 'ok') {
+    return { text: t('settings.media.toolMissing'), ok: false }
+  }
+  return { text: t('settings.media.toolCover', { tool: toolLabel(cover) }), ok: true }
 })
 
-/**
- * ffmpegthumbnailer 是 FFmpeg 的可选加速项，不再单开一个「路径 + 测试」块：
- * 装了就在视频封面上自动优先使用，没装就回退 FFmpeg，没有需要用户填的东西。
- * 这里只保留一行状态，避免同一件事出现两套表单。
- */
-const thumbnailerLine = computed(() => {
-  const info = thumbnailer.value
-  return info?.status === 'ok'
-    ? t('settings.media.thumbnailerActive', { version: info.version ?? '?' })
-    : t('settings.media.thumbnailerIdle')
+/** WebP 只跟 FFmpeg 有关；没有 FFmpeg 时不显示这个徽章，免得误导 */
+const webpAvailable = computed(() => {
+  const info = mediaTools.value?.ffmpeg
+  return info?.status === 'ok' ? info.webp_support : null
 })
 
-function sourceLabel(info: FfmpegInfo | null): string {
+/** 一行来源说明：填了路径就报它，没填就报自动探测到谁 */
+const toolSourceLine = computed(() => {
+  const info = mediaTools.value
+  if (!info) return '…'
+  if (info.explicit) {
+    return info.explicit.status === 'ok'
+      ? t('settings.media.toolExplicit', {
+          tool: toolLabel(info.explicit),
+          source: sourceLabel(info.explicit),
+        })
+      : t('settings.media.toolInvalid', { path: info.explicit.path ?? '' })
+  }
+  return info.cover && info.cover.status === 'ok'
+    ? t('settings.media.toolAuto', {
+        tool: toolLabel(info.cover),
+        source: sourceLabel(info.cover),
+      })
+    : t('settings.media.toolMissing')
+})
+
+function sourceLabel(info: MediaToolInfo | null): string {
   const source = (info?.source ?? 'none') as FfmpegSource
   const map: Record<FfmpegSource, string> = {
     config: t('settings.media.sourceConfig'),
@@ -262,8 +284,6 @@ function sourceLabel(info: FfmpegInfo | null): string {
   return map[source]
 }
 
-const ffmpegSourceLabel = computed(() => sourceLabel(ffmpeg.value))
-
 async function loadCache() {
   try {
     cache.value = await cacheApi.stats()
@@ -272,13 +292,12 @@ async function loadCache() {
   }
 }
 
-async function loadFfmpeg() {
-  const [ffmpegInfo, thumbnailerInfo] = await Promise.allSettled([
-    systemApi.ffmpegStatus(),
-    systemApi.thumbnailerStatus(),
-  ])
-  ffmpeg.value = ffmpegInfo.status === 'fulfilled' ? ffmpegInfo.value : null
-  thumbnailer.value = thumbnailerInfo.status === 'fulfilled' ? thumbnailerInfo.value : null
+async function loadTools() {
+  try {
+    mediaTools.value = await systemApi.mediaTools()
+  } catch {
+    mediaTools.value = null
+  }
 }
 
 async function clearCache() {
@@ -298,24 +317,24 @@ async function clearCache() {
 }
 
 /** 测试连通性：只测输入框里这一条，不回落（否则「该路径不可用」就不准了） */
-async function testFfmpeg() {
+async function testTool() {
   const path = draft.value?.media.ffmpeg_path.trim() ?? ''
   if (!path) {
     showToast(t('settings.media.testEmpty'))
     return
   }
-  ffmpegTesting.value = true
+  toolTesting.value = true
   try {
-    const info = await systemApi.testFfmpeg(path)
-    if (info.status === 'ok') {
-      showToast(t('settings.media.testOk', { version: info.version ?? '?' }))
-    } else {
-      showToast(t('settings.media.testFailed'))
-    }
+    const info = await systemApi.testMediaTool(path)
+    showToast(
+      info.status === 'ok'
+        ? t('settings.media.testOk', { tool: toolLabel(info) })
+        : t('settings.media.testFailed'),
+    )
   } catch (err) {
     showToast(err instanceof Error ? err.message : t('settings.media.testFailed'))
   } finally {
-    ffmpegTesting.value = false
+    toolTesting.value = false
   }
 }
 
@@ -324,7 +343,7 @@ async function resetMedia() {
   if (!draft.value) return
   draft.value.media = { ...MEDIA_DEFAULTS }
   await saveForm(t('settings.media.resetDone'))
-  await loadFfmpeg()
+  await loadTools()
 }
 
 // ---------------- 安全 ----------------
@@ -654,7 +673,7 @@ async function saveRaw() {
     rawDirty.value = false
     showToast(t('settings.advanced.rawSaved'))
     await loadConfig()
-    await loadFfmpeg()
+    await loadTools()
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('settings.advanced.saveFailed')
   } finally {
@@ -846,7 +865,7 @@ const summary = computed(() => {
 
 watch(tab, (value) => {
   if (value === 'security' && tokens.value.length === 0) void loadTokens()
-  if (value === 'media') void loadFfmpeg()
+  if (value === 'media') void loadTools()
 })
 
 // ---------------- 危险配置自检警告条（设计文档 3.5 / 9.3） ----------------
@@ -912,7 +931,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   void loadConfig()
   void loadCache()
-  void loadFfmpeg()
+  void loadTools()
   void loadSafety()
   void loadDavMounts()
 })
@@ -1140,51 +1159,49 @@ onBeforeUnmount(() => {
         <p v-else class="text-xs text-muted">{{ t('settings.media.preheatIdle') }}</p>
       </div>
 
-      <!-- FFmpeg：三层优先级 + 状态检测 + 测试连通性 -->
+      <!-- 外部媒体工具：一个输入框收 FFmpeg / ffmpegthumbnailer，填了就用填的 -->
       <div class="rounded-xl border border-line p-6">
         <div class="mb-4">
           <div class="flex flex-wrap items-center gap-2">
-            <p class="text-sm font-semibold text-ink">{{ t('settings.media.ffmpeg') }}</p>
+            <p class="text-sm font-semibold text-ink">{{ t('settings.media.tool') }}</p>
             <span
               class="rounded-full px-2 py-0.5 text-[11px]"
-              :class="ffmpegBadge.ok ? 'bg-emerald-500/15 fg-ok' : 'bg-elevated text-muted'"
+              :class="coverBadge.ok ? 'bg-emerald-500/15 fg-ok' : 'bg-elevated text-muted'"
+              data-testid="cover-badge"
             >
-              {{ ffmpegBadge.text }}
+              {{ coverBadge.text }}
             </span>
             <span
-              v-if="ffmpeg?.status === 'ok'"
+              v-if="webpAvailable !== null"
               class="rounded-full px-2 py-0.5 text-[11px]"
-              :class="ffmpeg.webp_support ? 'bg-sky-500/15 fg-info' : 'bg-elevated text-muted'"
+              :class="webpAvailable ? 'bg-sky-500/15 fg-info' : 'bg-elevated text-muted'"
               data-testid="webp-badge"
             >
-              {{ ffmpeg.webp_support ? t('settings.media.webpOn') : t('settings.media.webpOff') }}
+              {{ webpAvailable ? t('settings.media.webpOn') : t('settings.media.webpOff') }}
             </span>
           </div>
-          <p v-if="ffmpeg?.path" class="mt-1 truncate font-mono text-[11px] text-muted">
-            {{ ffmpeg.path }} · {{ t('settings.media.ffmpegSource', { source: ffmpegSourceLabel }) }}
-          </p>
+          <p class="mt-1 truncate text-[11px] text-muted">{{ toolSourceLine }}</p>
         </div>
 
         <label class="block">
-          <span class="mb-1 block text-[12px] text-muted">{{ t('settings.media.ffmpegPath') }}</span>
+          <span class="mb-1 block text-[12px] text-muted">{{ t('settings.media.toolPath') }}</span>
           <div class="flex gap-2">
             <input
               v-if="draft"
               v-model="draft.media.ffmpeg_path"
-              placeholder="/usr/bin/ffmpeg 或 C:/tools/ffmpeg/bin"
+              placeholder="/usr/bin/ffmpeg 或 /usr/bin/ffmpegthumbnailer"
               class="min-w-0 flex-1 rounded-lg h-10 border border-line bg-elevated px-3 font-mono text-xs text-ink outline-none focus:border-accent"
             />
             <button
               class="shrink-0 rounded-lg border border-line px-3 py-1.5 text-xs text-ink transition-colors hover:border-accent/50 disabled:opacity-50"
-              :disabled="ffmpegTesting"
-              @click="testFfmpeg"
+              :disabled="toolTesting"
+              @click="testTool"
             >
-              {{ ffmpegTesting ? t('settings.media.testing') : t('settings.media.test') }}
+              {{ toolTesting ? t('settings.media.testing') : t('settings.media.test') }}
             </button>
           </div>
         </label>
-        <p class="mt-2 text-[12px] text-muted">{{ t('settings.media.ffmpegPathHint') }}</p>
-        <p class="mt-1 text-[12px] text-muted">{{ thumbnailerLine }}</p>
+        <p class="mt-2 text-[12px] text-muted">{{ t('settings.media.toolPathHint') }}</p>
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-2">

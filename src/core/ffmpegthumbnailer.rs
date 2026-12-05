@@ -6,9 +6,9 @@
 //! 优先级与 FFmpeg 一致：配置路径 → `ASMODAY_FFMPEGTHUMBNAILER_PATH` → `PATH`。
 //! 只在命令行调用外部二进制，不链接它的 C++ 库。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::core::ffmpeg::{self, FfmpegSource, PosterFormat};
+use crate::core::ffmpeg::{self, PosterFormat};
 
 /// 环境变量名（优先级 2）
 pub const ENV_FFMPEGTHUMBNAILER_PATH: &str = "ASMODAY_FFMPEGTHUMBNAILER_PATH";
@@ -20,70 +20,6 @@ pub fn binary_name() -> &'static str {
     } else {
         "ffmpegthumbnailer"
     }
-}
-
-/// 把用户输入规整成可执行文件路径；填目录时自动补平台文件名。
-pub fn executable(raw: &str) -> PathBuf {
-    let path = PathBuf::from(raw.trim());
-    if path.is_dir() {
-        path.join(binary_name())
-    } else {
-        path
-    }
-}
-
-/// 探测结果
-#[derive(Debug, Clone)]
-pub struct Resolved {
-    pub path: Option<PathBuf>,
-    pub source: FfmpegSource,
-}
-
-/// 按三层优先级解析 ffmpegthumbnailer 位置。**不做**执行探测。
-pub fn resolve(configured: &str) -> Resolved {
-    let configured = configured.trim();
-    if !configured.is_empty() {
-        return Resolved {
-            path: Some(executable(configured)),
-            source: FfmpegSource::Config,
-        };
-    }
-
-    if let Ok(raw) = std::env::var(ENV_FFMPEGTHUMBNAILER_PATH) {
-        let raw = raw.trim();
-        if !raw.is_empty() {
-            return Resolved {
-                path: Some(executable(raw)),
-                source: FfmpegSource::Env,
-            };
-        }
-    }
-
-    match search_path() {
-        Some(path) => Resolved {
-            path: Some(path),
-            source: FfmpegSource::Path,
-        },
-        None => Resolved {
-            path: None,
-            source: FfmpegSource::None,
-        },
-    }
-}
-
-fn search_path() -> Option<PathBuf> {
-    let raw = std::env::var_os("PATH")?;
-    let name = binary_name();
-    for dir in std::env::split_paths(&raw) {
-        if dir.as_os_str().is_empty() {
-            continue;
-        }
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 /// 跑 `ffmpegthumbnailer -v` 取版本号；失败返回 `None`。
@@ -173,11 +109,7 @@ mod tests {
         assert_eq!(parse_version("no version"), None);
     }
 
-    #[test]
-    fn executable_accepts_directory() {
-        let dir = crate::core::test_scratch_dir().join("ffmpegthumbnailer-exe");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = executable(&dir.display().to_string());
-        assert_eq!(path.file_name().unwrap(), binary_name());
-    }
+    // 目录 → 可执行文件的补全已收敛到 `core::media_tools::resolve_input`，
+    // 这里只保留版本号解析的用例。
+
 }

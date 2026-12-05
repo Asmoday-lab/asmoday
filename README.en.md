@@ -163,8 +163,8 @@ host = "127.0.0.1"          # loopback by default; 0.0.0.0 / :: for LAN access
 port = 4242
 
 [media]
-ffmpeg_path = ""            # empty = detect from PATH; FFmpeg or jellyfin-ffmpeg
-ffmpegthumbnailer_path = "" # optional: preferred for video posters, falls back to FFmpeg
+ffmpeg_path = ""            # ffmpeg or ffmpegthumbnailer; empty = auto-detect
+ffmpegthumbnailer_path = "" # legacy field, still honoured
 thumb_cache_max_size_mb = 1024
 
 [[system.mounts]]
@@ -228,7 +228,7 @@ Override it with `asmoday -p 8080`, or change `[server].port`.
 Playback is decoded by the browser; there is no transcoding. Whether HEVC / AV1 works depends on the browser and the system decoders.
 
 **Thumbnails stay as placeholders.**
-Video covers need an external FFmpeg — set `ffmpeg_path` (standard FFmpeg or jellyfin-ffmpeg), or put `ffmpeg` on `PATH`. If `ffmpegthumbnailer` is installed it is used **automatically** (looked up via `ASMODAY_FFMPEGTHUMBNAILER_PATH`, then `PATH`; you can also set `ffmpegthumbnailer_path` in `config.toml`), seeking to 10% and supporting embedded covers, falling back to FFmpeg on failure. Image thumbnails do not need it.
+Settings exposes a single **tool path**: point it at **FFmpeg** (jellyfin-ffmpeg works too) or **ffmpegthumbnailer** — a configured path is used as-is. Leave it empty to auto-detect: ffmpegthumbnailer wins when both are installed (10% seek, embedded covers), otherwise whichever exists. Poster failures fall back to FFmpeg; WebP thumbnails still come from FFmpeg only, so keep `ffmpeg` next to it or on `PATH`.
 
 **Copy or move says it exceeds the limit.**
 The default cap is 100 selected items and 2 GiB per operation, adjustable under `[server.limits]`. Larger jobs belong in the terminal with `cp` / `mv`.
