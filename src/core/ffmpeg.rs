@@ -494,7 +494,7 @@ mod tests {
             // 输出路径必须在命令行里，且是最后一个参数（ffmpeg 的输入/选项在前）
             assert_eq!(
                 args.last(),
-                Some(std::ffi::OsStr::new(output)),
+                Some(&std::ffi::OsStr::new(output)),
                 "{format:?} 的命令缺输出路径"
             );
             // 输入路径也要在，且 -i 后面紧跟它
