@@ -275,6 +275,9 @@ async fn rename_inner(
     // 新路径首次预览时重生成（FileBrowser 在 rename 后同样销毁缓存）
     if old_display != new_display {
         purge_thumb_cache(state, &old_display);
+        // 改名改了父目录的名字集合：作废媒体索引窗口，让媒体库下一次浏览
+        // 立刻重扫看到新名字（与删除/上传同口径，见 core/media_index.rs 顶部契约）。
+        crate::api::files::forget_parent_snapshot(state, &source);
     }
 
     Ok(json!({
@@ -520,6 +523,13 @@ async fn transfer_inner(
                 }
             }
         }
+    }
+
+    // 移动/复制改了源与目标目录的名字集合：作废媒体索引新鲜窗口，让下一次
+    // 媒体库浏览立刻重扫（与删除/改名/上传同口径，见 core/media_index.rs 顶部契约）。
+    // invalidate 是全局的，覆盖所有挂载根，不必逐个目录 forget_dir。
+    if results.iter().any(|item| item.ok) {
+        let _ = state.media_index.with_conn(crate::core::media_index::invalidate);
     }
 
     // 解析阶段就失败的项（逃逸软链接）与真正干活的项合并成一份逐项结果
