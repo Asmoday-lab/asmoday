@@ -343,23 +343,20 @@ pub fn encode_webp_rgba(
     written
 }
 
-/// 截取视频首帧（设计文档 3.4：影视库封面）。
+/// 构造截首帧的 ffmpeg 命令。单独抽出来是为了让回归测试能断言
+/// 「输出路径一定在命令行里」。
 ///
-/// `at_secs` 建议 1 秒，避开部分片子开头的纯黑帧；极短视频会失败，调用方应退回 0 秒重试。
-pub fn extract_poster(
+/// v4.9.19 把 `cmd.arg(output).status()` 换成 `run_with_timeout(&mut cmd, …)` 时
+/// 漏了输出参数，ffmpeg 收到没有输出文件的命令直接退出，视频封面全部变占位图，
+/// 且因为 stderr 被吞掉，从日志完全看不出来。构造与执行分离后，这一行有测试兜底。
+fn poster_command(
     bin: &Path,
     input: &Path,
     output: &Path,
     at_secs: u32,
     width: u32,
     format: PosterFormat,
-) -> bool {
-    if let Some(parent) = output.parent()
-        && std::fs::create_dir_all(parent).is_err()
-    {
-        return false;
-    }
-
+) -> std::process::Command {
     let scale = format!("scale={width}:-2");
     let mut cmd = command(bin);
     cmd.arg("-hide_banner")
@@ -390,6 +387,29 @@ pub fn extract_poster(
             cmd.arg("-f").arg("image2");
         }
     }
+    // 输出路径必须进命令行（见上方注释的回归背景）
+    cmd.arg(output);
+    cmd
+}
+
+/// 截取视频首帧（设计文档 3.4：影视库封面）。
+///
+/// `at_secs` 建议 1 秒，避开部分片子开头的纯黑帧；极短视频会失败，调用方应退回 0 秒重试。
+pub fn extract_poster(
+    bin: &Path,
+    input: &Path,
+    output: &Path,
+    at_secs: u32,
+    width: u32,
+    format: PosterFormat,
+) -> bool {
+    if let Some(parent) = output.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return false;
+    }
+
+    let mut cmd = poster_command(bin, input, output, at_secs, width, format);
 
     // run_with_timeout 替代此前的 status()：status 不读管道，stderr 写满 64KB
     // 会把子进程卡死在 write 上（我们也卡在 status 上），双向死锁
@@ -460,6 +480,30 @@ mod tests {
         // 缓存查找顺序固定为 WebP → JPEG → PNG（设计文档 3.4 的降级链）
         assert_eq!(POSTER_FORMATS[0], PosterFormat::Webp);
         assert_eq!(POSTER_FORMATS[2], PosterFormat::Png);
+    }
+
+    #[test]
+    fn poster_command_always_includes_output_path() {
+        // 回归：v4.9.19 漏掉 .arg(output) 导致所有视频封面变占位图，测试兜底。
+        let bin = Path::new("ffmpeg");
+        let input = Path::new("/media/clip.mp4");
+        let output = Path::new("/cache/thumb.jpg");
+        for format in POSTER_FORMATS {
+            let cmd = poster_command(bin, input, output, 1, 400, format);
+            let args: Vec<_> = cmd.get_args().collect();
+            // 输出路径必须在命令行里，且是最后一个参数（ffmpeg 的输入/选项在前）
+            assert_eq!(
+                args.last(),
+                Some(std::ffi::OsStr::new(output)),
+                "{format:?} 的命令缺输出路径"
+            );
+            // 输入路径也要在，且 -i 后面紧跟它
+            let i_pos = args
+                .iter()
+                .position(|a| *a == std::ffi::OsStr::new("-i"))
+                .expect("-i 必须在命令里");
+            assert_eq!(args.get(i_pos + 1), Some(&std::ffi::OsStr::new(input)));
+        }
     }
 
     #[test]
