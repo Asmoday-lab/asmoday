@@ -529,7 +529,9 @@ async fn transfer_inner(
     // 媒体库浏览立刻重扫（与删除/改名/上传同口径，见 core/media_index.rs 顶部契约）。
     // invalidate 是全局的，覆盖所有挂载根，不必逐个目录 forget_dir。
     if results.iter().any(|item| item.ok) {
-        let _ = state.media_index.with_conn(crate::core::media_index::invalidate);
+        let _ = state
+            .media_index
+            .with_conn(crate::core::media_index::invalidate);
     }
 
     // 解析阶段就失败的项（逃逸软链接）与真正干活的项合并成一份逐项结果
