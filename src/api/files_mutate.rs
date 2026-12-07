@@ -730,13 +730,23 @@ async fn delete_inner(
     .await?;
 
     let now = now_secs();
-    for item in results.iter().filter(|item| item.ok) {
+    // results 与 targets 一一对应（work 是 targets 的克隆，每个目标恰好 push 一个结果），
+    // 需要真实路径去定位父目录，不能用 item.path（那是展示串）。
+    for (target, item) in targets.iter().zip(results.iter()) {
+        if !item.ok {
+            continue;
+        }
         // 缩略图缓存与色值跟着源文件一起清（FileBrowser 的 delThumbs 同语义），
         // 否则被删的图会永远留一份缓存，只能等 LRU 慢慢淘汰。
         purge_thumb_cache(state, &item.path);
         if let Err(err) = state.auth.forget_meta_paths(&item.path, now) {
             crate::log_error!("failed to purge metadata after delete: {err}");
         }
+        // 与上传/覆盖同口径：删除改了父目录的名字集合，但 600 秒新鲜窗口内 browse
+        // 不再走树，media_assets 里的旧行会被直接返回 —— 已删的照片一直留在媒体库，
+        // 要等后台索引器下一轮（默认 5 分钟）才消失。丢父目录快照 + 作废新鲜窗口，
+        // 让下一次浏览立刻重扫（见 core/media_index.rs 顶部「应用写操作主动 invalidate」）。
+        crate::api::files::forget_parent_snapshot(state, target);
     }
 
     let summary = fs_ops::summarize(&results);
