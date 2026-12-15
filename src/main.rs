@@ -608,13 +608,25 @@ async fn run(cli: Cli) -> Result<(), String> {
     // 路人就能抢注成主人。密码只走 println（不进 asmoday.log）——日志文件会被
     // 轮转/采集，明文凭据不能落盘；与 --reset-password 口径一致。
     if auth.user_count().unwrap_or(1) == 0 {
-        let password = core::auth::random_password();
+        // 服务化部署（systemd / termux-services / Docker）没有控制台，一次性密码
+        // 打印到 stdout 后无人能读，且每次重启作废。允许用 ASMODAY_BOOTSTRAP_PASSWORD
+        // 在首启注入管理员密码：仅在"还没有任何用户"时生效，之后永久忽略——
+        // 改这个变量不会改密码（改密走 --reset-password / ASMODAY_RESET_PASSWORD）。
+        // 环境变量是运维主动注入的秘密，不是"守在控制台前的人"的凭证，因此
+        // 不设 must_change_password；未设置时完全回退到原随机密码机制。
+        let env_password = std::env::var("ASMODAY_BOOTSTRAP_PASSWORD").ok();
+        let (password, from_env) = resolve_bootstrap_password(env_password)?;
         let user = auth
             .create_user("admin", &password)
             .map_err(|e| format!("auto-bootstrap admin failed: {e}"))?;
-        auth.set_must_change_password(user.id, true)?;
-        crate::log_info!("no administrator yet; created user 'admin'");
-        print_one_time_password(&password, Some(&urls), None);
+        auth.set_must_change_password(user.id, !from_env)?;
+        if from_env {
+            // 只记来源，绝不打印密码（与 --reset-password 的 env 分支一致）
+            crate::log_info!("no administrator yet; created user 'admin' from ASMODAY_BOOTSTRAP_PASSWORD");
+        } else {
+            crate::log_info!("no administrator yet; created user 'admin'");
+            print_one_time_password(&password, Some(&urls), None);
+        }
     } else if let Some(password) = auth.reissue_pending_password()? {
         // 账号建好了、但还没人用一次性密码登录过（must_change_password 仍是 1）。
         // 上一次打的那串只在控制台出现过一次；用户没记下来就把进程关掉的话，重启后
@@ -1727,6 +1739,23 @@ fn check_password_strength(password: &str) -> Result<(), String> {
     core::auth::check_password_rules(password).map_or(Ok(()), |rule| Err(rule.en()))
 }
 
+/// 解析首启管理员密码来源：env 注入优先，否则随机。
+///
+/// 返回 `(密码, 是否来自环境变量)`。env 值为空白/缺省时回退随机密码，
+/// 保证不设 env 的行为与旧版完全一致。抽成纯函数便于单测覆盖三种来源分支。
+fn resolve_bootstrap_password(env_password: Option<String>) -> Result<(String, bool), String> {
+    match env_password
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        Some(password) => {
+            check_password_strength(&password)?;
+            Ok((password, true))
+        }
+        None => Ok((core::auth::random_password(), false)),
+    }
+}
+
 /// `.asmoday-part` 启动清理：后台执行，失败只记 WARN，绝不阻止服务起来
 fn spawn_part_cleanup(state: AppState) {
     tokio::spawn(async move {
@@ -2007,5 +2036,37 @@ target_url = "http://192.168.1.50:3000"
             Some("admin")
         );
         assert_eq!(reparsed.system.mounts[0].path, "/mnt/nas");
+    }
+
+    /// 首启 env 密码：强密码被采用并标记 from_env=true，且原样去空白返回。
+    #[test]
+    fn bootstrap_password_env_is_used_when_valid() {
+        let (password, from_env) =
+            resolve_bootstrap_password(Some("  Str0ng-Pass!2026  ".to_string())).unwrap();
+        assert!(from_env);
+        assert_eq!(password, "Str0ng-Pass!2026");
+    }
+
+    /// env 未设置或为空白时回退随机密码，from_env=false，行为与旧版一致。
+    #[test]
+    fn bootstrap_password_falls_back_to_random() {
+        for env in [None, Some("".to_string()), Some("   ".to_string())] {
+            let (password, from_env) = resolve_bootstrap_password(env).unwrap();
+            assert!(!from_env);
+            assert!(!password.is_empty());
+        }
+    }
+
+    /// env 弱密码（过短）必须被拒绝，不让弱口令成为管理员密码。
+    #[test]
+    fn bootstrap_password_rejects_weak_value() {
+        let err = resolve_bootstrap_password(Some("123".to_string())).unwrap_err();
+        assert!(err.contains("至少") || err.contains("at least"), "{err}");
+    }
+
+    /// env 纯数字密码同样拒绝（强度规则：不能全数字）。
+    #[test]
+    fn bootstrap_password_rejects_all_digits() {
+        assert!(resolve_bootstrap_password(Some("12345678".to_string())).is_err());
     }
 }
