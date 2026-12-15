@@ -526,16 +526,12 @@ pub async fn thumb(
             .into_response();
     }
 
-    // 一次解析复用：图片缩略图用它编码 WebP（3.4），视频封面用它截首帧。
-    // 规则见 `core::media_tools`：填了路径就用填的，否则 thumbnailer 优先、
-    // FFmpeg 兜底。
-    let (ffmpeg_bin, thumbnailer_bin) = {
+    // 一次解析复用：图片缩略图用它编码 WebP，视频封面用它截首帧。
+    // 规则见 `core::media_tools`：填了路径就用填的，否则从 PATH 自动探测。
+    let ffmpeg_bin = {
         let config = state.config.read().await;
         let tools = crate::core::media_tools::resolve(&config.media);
-        (
-            tools.ffmpeg.filter(|bin| bin.is_file()),
-            tools.thumbnailer.filter(|bin| bin.is_file()),
-        )
+        tools.ffmpeg.filter(|bin| bin.is_file())
     };
 
     let (outcome, fresh) = match kind {
@@ -551,9 +547,8 @@ pub async fn thumb(
                 .await
         }
         "video" => {
-            // 影视库封面：优先 ffmpegthumbnailer，回退到外部 FFmpeg 截首帧；
-            // 只要两者有一个可用就尝试，两个都不可用或失败一律回占位图。
-            let outcome = if ffmpeg_bin.is_none() && thumbnailer_bin.is_none() {
+            // 影视库封面：外部 FFmpeg 截首帧；不可用或失败一律回占位图。
+            let outcome = if ffmpeg_bin.is_none() {
                 ThumbOutcome::Placeholder
             } else {
                 // 指纹与「正在写盘」都用上面那份 metadata，不再重复 stat
@@ -562,7 +557,6 @@ pub async fn thumb(
                     .video_poster_prepared(
                         &path,
                         ffmpeg_bin.as_deref(),
-                        thumbnailer_bin.as_deref(),
                         width,
                         Thumbnailer::poster_fingerprint_from(source_len, source_mtime),
                         crate::core::thumbnail::is_fresh_write_parts(source_len, source_mtime),

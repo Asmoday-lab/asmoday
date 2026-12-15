@@ -132,8 +132,7 @@ pub struct TestPayload {
 
 /// `POST /api/system/test-media-tool`
 ///
-/// 只测用户填的那一条（不回落），并回告它到底是 FFmpeg 还是
-/// ffmpegthumbnailer —— 前端一个输入框收两种工具，靠这个接口认身份。
+/// 只测用户填的那一条（不回落），并回告它是不是 FFmpeg。
 pub async fn test_media_tool(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -151,9 +150,6 @@ pub async fn test_media_tool(
         let kind = media_tools::detect(&probe_path);
         let version = match kind {
             Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
-            Some(ToolKind::Thumbnailer) => {
-                crate::core::ffmpegthumbnailer::probe_version(&probe_path)
-            }
             None => None,
         };
         (kind, version)
@@ -181,9 +177,6 @@ async fn probe_explicit(tool: media_tools::ExplicitTool) -> serde_json::Value {
         let kind = media_tools::detect(&probe_path);
         let version = match kind {
             Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
-            Some(ToolKind::Thumbnailer) => {
-                crate::core::ffmpegthumbnailer::probe_version(&probe_path)
-            }
             None => None,
         };
         (kind, version)
@@ -200,61 +193,17 @@ async fn probe_explicit(tool: media_tools::ExplicitTool) -> serde_json::Value {
     })
 }
 
-/// 探测某个工具并附上身份，供 `cover` / `explicit` 复用同一套结构。
+/// 探测工具并附上身份，供 `cover` 复用同一套结构。
 async fn probe_kind(
     kind: ToolKind,
     bin: PathBuf,
     source: ffmpeg::FfmpegSource,
 ) -> serde_json::Value {
-    let mut body = match kind {
-        ToolKind::Thumbnailer => probe_thumbnailer(Some(bin), source).await,
-        ToolKind::Ffmpeg => probe(Some(bin), source).await,
-    };
+    let mut body = probe(Some(bin), source).await;
     if let Some(map) = body.as_object_mut() {
         map.insert("kind".to_string(), json!(kind.as_str()));
     }
     body
-}
-
-/// 探测 ffmpegthumbnailer 版本；返回结构与 FFmpeg 探测保持一致，
-/// 前端可以复用同一个徽章 / 来源文案（`webp_support` 对它无意义，固定 false）。
-async fn probe_thumbnailer(
-    path: Option<std::path::PathBuf>,
-    source: ffmpeg::FfmpegSource,
-) -> serde_json::Value {
-    let Some(bin) = path else {
-        return json!({
-            "status": "missing",
-            "version": null,
-            "path": null,
-            "source": source.as_str(),
-            "webp_support": false,
-        });
-    };
-
-    let probe_path = bin.clone();
-    let version = tokio::task::spawn_blocking(move || {
-        crate::core::ffmpegthumbnailer::probe_version(&probe_path)
-    })
-    .await
-    .unwrap_or(None);
-
-    match version {
-        Some(version) => json!({
-            "status": "ok",
-            "version": version,
-            "path": bin.display().to_string(),
-            "source": source.as_str(),
-            "webp_support": false,
-        }),
-        None => json!({
-            "status": "missing",
-            "version": null,
-            "path": bin.display().to_string(),
-            "source": source.as_str(),
-            "webp_support": false,
-        }),
-    }
 }
 
 /// 在阻塞线程里跑 `-version` / `-encoders`，把结果拼成前端约定的结构。
@@ -867,13 +816,10 @@ async fn run_rebuild(state: AppState) {
         }
     }
 
-    let (ffmpeg_bin, thumbnailer_bin) = {
+    let ffmpeg_bin = {
         let config = state.config.read().await;
         let tools = media_tools::resolve(&config.media);
-        (
-            tools.ffmpeg.filter(|bin| bin.is_file()),
-            tools.thumbnailer.filter(|bin| bin.is_file()),
-        )
+        tools.ffmpeg.filter(|bin| bin.is_file())
     };
 
     for (path, is_video) in candidates {
@@ -889,18 +835,13 @@ async fn run_rebuild(state: AppState) {
         // 400 = 前端 `THUMB_WIDTH.tile`（v4.9.13 对齐：以前按 320 生成，
         // 而前端只请求 160/400 两档，产物一档都命中不到）
         let (outcome, fresh) = if is_video {
-            if ffmpeg_bin.is_none() && thumbnailer_bin.is_none() {
+            if ffmpeg_bin.is_none() {
                 (thumbnail::ThumbOutcome::Placeholder, None)
             } else {
                 (
                     state
                         .thumbnails
-                        .video_poster(
-                            &path,
-                            ffmpeg_bin.as_deref(),
-                            thumbnailer_bin.as_deref(),
-                            400,
-                        )
+                        .video_poster(&path, ffmpeg_bin.as_deref(), 400)
                         .await,
                     None,
                 )

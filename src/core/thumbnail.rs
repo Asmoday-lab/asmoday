@@ -23,7 +23,6 @@ use sha1::{Digest, Sha1};
 use tokio::sync::Semaphore;
 
 use crate::core::ffmpeg::{self, Capabilities, PosterFormat};
-use crate::core::ffmpegthumbnailer;
 
 /// 缩略图并发生成的硬上限。
 ///
@@ -653,18 +652,11 @@ impl Thumbnailer {
     ///
     /// 与图片缩略图共用缓存目录、`stamp` 判据、per-key 锁和信号量；
     /// 输出格式优先 WebP → JPEG → PNG，按该构建实际拥有的编码器逐级降级。
-    pub async fn video_poster(
-        &self,
-        path: &Path,
-        bin: Option<&Path>,
-        thumbnailer: Option<&Path>,
-        width: u32,
-    ) -> ThumbOutcome {
+    pub async fn video_poster(&self, path: &Path, bin: Option<&Path>, width: u32) -> ThumbOutcome {
         let (len, mtime) = Self::source_stamp(path);
         self.video_poster_prepared(
             path,
             bin,
-            thumbnailer,
             width,
             Self::poster_fingerprint_from(len, mtime),
             is_fresh_write_parts(len, mtime),
@@ -677,7 +669,6 @@ impl Thumbnailer {
         &self,
         path: &Path,
         bin: Option<&Path>,
-        thumbnailer: Option<&Path>,
         width: u32,
         fp: String,
         fresh_write: bool,
@@ -719,7 +710,6 @@ impl Thumbnailer {
         let target_dir = dir.clone();
         let fp_for_task = fp.clone();
         let ffmpeg_bin = bin.map(Path::to_path_buf);
-        let thumbnailer_bin = thumbnailer.map(Path::to_path_buf);
         let caps = Arc::clone(&self.caps);
 
         // 截帧链路限时：ffmpeg 卡在坏文件/慢盘上不能永远等
@@ -742,24 +732,6 @@ impl Thumbnailer {
                         .ok()
                         .map(|bytes| (bytes, format.mime()))
                 };
-
-                // 优先 ffmpegthumbnailer：默认 seek 10%，比固定 1 秒更不容易截到黑帧。
-                // 它不支持 WebP，只尝试 JPEG / PNG；失败继续走 FFmpeg。
-                if let Some(thumbnailer) = thumbnailer_bin.as_deref() {
-                    for format in [PosterFormat::Jpeg, PosterFormat::Png] {
-                        let tmp = temp_path(&target_dir, format.extension());
-                        if ffmpegthumbnailer::extract_poster(
-                            thumbnailer,
-                            &source,
-                            &tmp,
-                            width,
-                            format,
-                        ) && let Some(done) = finish(format, tmp)
-                        {
-                            return Some(done);
-                        }
-                    }
-                }
 
                 if let Some(ffmpeg_bin) = ffmpeg_bin.as_deref() {
                     let supports = capabilities(&caps, ffmpeg_bin);

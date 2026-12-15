@@ -102,13 +102,9 @@ user_header = "Remote-User"
 # `thumb_cache_max_age_days`, or when the cache exceeds the ceiling.
 thumb_cache_max_size_mb = 1024
 thumb_cache_max_age_days = 90
-# External media tool: FFmpeg (WebP + poster fallback) or ffmpegthumbnailer
-# (better posters). A configured path is used as-is; empty = auto-detect, where
-# ffmpegthumbnailer wins if both are installed. Accepts a binary or its folder.
+# External media tool path; empty = auto-detect on PATH.
+# Accepts a binary or its folder.
 ffmpeg_path = ""
-# Legacy field: an ffmpegthumbnailer path set here is still honoured, but the
-# settings page now writes the single `ffmpeg_path` above.
-ffmpegthumbnailer_path = ""
 # Per-file upload limit (MiB). 0 = only limited by disk space.
 upload_max_size_mb = 0
 # Chunk size (MiB) for resumable uploads; larger files use tus. 0 = single PUT.
@@ -238,7 +234,7 @@ pub struct SafetyIssue {
     pub code: &'static str,
 }
 
-/// `[media]`：缩略图缓存的容量与**闲置**过期策略 + 外部 FFmpeg 位置。
+/// `[media]`：缩略图缓存的容量与**闲置**过期策略 + 外部媒体工具位置。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MediaConfig {
@@ -252,13 +248,9 @@ pub struct MediaConfig {
     /// 每轮索引扫描后自动预生成多少张（0 = 关闭自动预生成）
     #[serde(default = "default_preheat_per_scan")]
     pub thumb_preheat_per_scan: usize,
-    /// 外部媒体工具路径：FFmpeg 或 ffmpegthumbnailer 都填这里，填什么用什么的。
-    /// 留空则自动探测（`ASMODAY_FFMPEG_PATH` / `ASMODAY_FFMPEGTHUMBNAILER_PATH`
-    /// → 系统 `PATH`），两个都在时 ffmpegthumbnailer 优先。
+    /// 外部媒体工具路径：填了就用填的（可执行文件或安装目录），留空则从系统
+    /// `PATH` 自动探测（可用 `ASMODAY_FFMPEG_PATH` 覆盖）。
     pub ffmpeg_path: String,
-    /// 兼容字段：老配置里单独填的 ffmpegthumbnailer 路径仍会被采纳
-    /// （优先级低于 `ffmpeg_path`）。设置页已不再单独暴露它。
-    pub ffmpegthumbnailer_path: String,
     /// 单文件上传上限（MiB）。0 = 不限制，仅受磁盘空间约束（设计文档 3.2.3）
     pub upload_max_size_mb: u64,
     /// 分块上传片大小（MiB），0 = 关闭分块（设计文档 3.2.3.1）
@@ -288,7 +280,6 @@ impl Default for MediaConfig {
             thumb_preheat_days: default_preheat_days(),
             thumb_preheat_per_scan: default_preheat_per_scan(),
             ffmpeg_path: String::new(),
-            ffmpegthumbnailer_path: String::new(),
             upload_max_size_mb: 0,
             upload_chunk_size_mb: 10,
             index_scan_interval_secs: 300,

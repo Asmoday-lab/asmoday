@@ -7,18 +7,18 @@ export type ToolStatus = 'ok' | 'missing' | 'invalid'
 /** 路径来源，与后端 `core::ffmpeg::FfmpegSource` 一一对应 */
 export type FfmpegSource = 'config' | 'env' | 'path' | 'none'
 
-/** 一个外部媒体工具：ffmpeg 或 ffmpegthumbnailer */
+/** 外部媒体工具：FFmpeg（封面截取 + WebP 编码） */
 export interface MediaToolInfo {
   status: ToolStatus
-  kind: 'ffmpeg' | 'thumbnailer' | null
+  kind: 'ffmpeg' | null
   version: string | null
   path: string | null
   source: FfmpegSource
-  /** 该构建是否带 libwebp 编码器（只对 ffmpeg 有意义） */
+  /** 该构建是否带 libwebp 编码器 */
   webp_support: boolean
 }
 
-/** 设置页只看这一个：封面走谁、FFmpeg 能不能用、填进去的路径是什么工具 */
+/** 设置页只看这一个：封面走 FFmpeg、FFmpeg 能不能用、填进去的路径 */
 export interface MediaToolsInfo {
   explicit: MediaToolInfo | null
   cover: MediaToolInfo | null

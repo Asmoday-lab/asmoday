@@ -104,7 +104,6 @@ interface MediaSettings {
   thumb_cache_max_size_mb: number
   thumb_cache_max_age_days: number
   ffmpeg_path: string
-  ffmpegthumbnailer_path: string
 }
 
 interface AppConfig {
@@ -127,7 +126,6 @@ const MEDIA_DEFAULTS: MediaSettings = {
   thumb_cache_max_size_mb: 1024,
   thumb_cache_max_age_days: 90,
   ffmpeg_path: '',
-  ffmpegthumbnailer_path: '',
 }
 
 type Tab = 'general' | 'media' | 'security' | 'advanced'
@@ -234,11 +232,10 @@ const toolTesting = ref(false)
 /** 工具显示名：后端只回 kind，名字由前端拼，避免两处各写一份 */
 function toolLabel(info: MediaToolInfo | null): string {
   if (!info || info.status !== 'ok') return ''
-  const name = info.kind === 'thumbnailer' ? 'ffmpegthumbnailer' : 'FFmpeg'
-  return info.version ? `${name} v${info.version}` : name
+  return info.version ? `FFmpeg v${info.version}` : 'FFmpeg'
 }
 
-/** 封面的实际执行者：thumbnailer 优先，其次 FFmpeg */
+/** 封面的实际执行者：FFmpeg */
 const coverBadge = computed(() => {
   const cover = mediaTools.value?.cover
   if (!cover || cover.status !== 'ok') {
@@ -1159,7 +1156,7 @@ onBeforeUnmount(() => {
         <p v-else class="text-xs text-muted">{{ t('settings.media.preheatIdle') }}</p>
       </div>
 
-      <!-- 外部媒体工具：一个输入框收 FFmpeg / ffmpegthumbnailer，填了就用填的 -->
+      <!-- 外部媒体工具：FFmpeg 路径，填了就用填的 -->
       <div class="rounded-xl border border-line p-6">
         <div class="mb-4">
           <div class="flex flex-wrap items-center gap-2">
@@ -1189,7 +1186,7 @@ onBeforeUnmount(() => {
             <input
               v-if="draft"
               v-model="draft.media.ffmpeg_path"
-              placeholder="/usr/bin/ffmpeg 或 /usr/bin/ffmpegthumbnailer"
+              placeholder="/usr/bin/ffmpeg"
               class="min-w-0 flex-1 rounded-lg h-10 border border-line bg-elevated px-3 font-mono text-xs text-ink outline-none focus:border-accent"
             />
             <button

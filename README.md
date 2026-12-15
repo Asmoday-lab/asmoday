@@ -158,7 +158,7 @@ asmoday.example.com {
 | `[server]` | 监听地址、端口、TLS、反向代理兼容、批量操作上限 |
 | `[auth]` | 本地登录开关、代理信任（SSO） |
 | `[system]` | 挂载点 `[[system.mounts]]`、软链接策略（文件管理 `follow_symlinks`、媒体库 `media_symlink_scope`） |
-| `[media]` | 缩略图缓存容量与闲置天数、FFmpeg 路径、上传大小上限、分块上传片大小 |
+| `[media]` | 缩略图缓存容量与闲置天数、媒体工具路径、上传大小上限、分块上传片大小 |
 | `[terminal]` | 自定义 shell / 参数、断线保活时长、并发会话数 |
 | `[log]` | 控制台与文件级别、访问日志、文本或 JSON 输出 |
 | `[[services]]` | 首页聚合的外部服务与反代选项 |
@@ -169,8 +169,7 @@ host = "127.0.0.1"        # 默认只监听本机；要局域网访问改成 0.0
 port = 4242
 
 [media]
-ffmpeg_path = ""            # 填 ffmpeg 或 ffmpegthumbnailer 均可；留空自动探测
-ffmpegthumbnailer_path = "" # 兼容字段：老配置里的 thumbnailer 路径，仍会被采纳
+ffmpeg_path = ""            # 媒体工具路径；留空自动探测
 thumb_cache_max_size_mb = 1024
 
 [[system.mounts]]
@@ -234,7 +233,7 @@ WebDAV 只认令牌。到「设置 → 安全」建一个，客户端用户名�
 播放交给浏览器解码，项目不做转码。HEVC / AV1 等编码能否播放取决于浏览器与系统解码器。
 
 **缩略图一直是占位图？**
-设置页只有一个「工具路径」，填 **FFmpeg**（含 jellyfin-ffmpeg）或 **ffmpegthumbnailer** 都行，填了就用填的。留空则自动探测：两个都装了优先 `ffmpegthumbnailer`（默认 10% 位置、支持内嵌封面），只有一个就用它。封面截取失败会回退 FFmpeg；WebP 缩略图仍然只由 FFmpeg 输出，所以只填 thumbnailer 时同目录或 `PATH` 里最好也有 `ffmpeg`。
+缩略图依赖外部媒体工具；在设置页的「工具路径」里指向可执行文件（或其安装目录），留空则从系统 `PATH` 自动探测。确认工具可用、能读取媒体文件后重新扫描即可。
 
 **复制 / 移动提示超出限制？**
 默认单次上限 100 个选中条目与 2 GiB，可在 `[server.limits]` 调整；更大的任务请在终端里用 `cp` / `mv`。

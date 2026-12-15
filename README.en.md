@@ -152,7 +152,7 @@ Configuration is TOML. Resolution order: `-c` flag → `ASMODAY_CONFIG_PATH` →
 | `[server]` | Listen address and port, TLS, proxy compatibility, batch limits |
 | `[auth]` | Local login switch, proxy trust (SSO) |
 | `[system]` | Mounts (`[[system.mounts]]`), symlink policy (file manager `follow_symlinks`, media library `media_symlink_scope`) |
-| `[media]` | Thumbnail cache size and idle retention, FFmpeg path, upload size limit, upload chunk size |
+| `[media]` | Thumbnail cache size and idle retention, media tool path, upload size limit, upload chunk size |
 | `[terminal]` | Custom shell and args, idle keep-alive, concurrent sessions |
 | `[log]` | Console and file levels, access log, text or JSON output |
 | `[[services]]` | External services on the home page and their proxy options |
@@ -163,8 +163,7 @@ host = "127.0.0.1"          # loopback by default; 0.0.0.0 / :: for LAN access
 port = 4242
 
 [media]
-ffmpeg_path = ""            # ffmpeg or ffmpegthumbnailer; empty = auto-detect
-ffmpegthumbnailer_path = "" # legacy field, still honoured
+ffmpeg_path = ""            # media tool path; empty = auto-detect on PATH
 thumb_cache_max_size_mb = 1024
 
 [[system.mounts]]
@@ -228,7 +227,7 @@ Override it with `asmoday -p 8080`, or change `[server].port`.
 Playback is decoded by the browser; there is no transcoding. Whether HEVC / AV1 works depends on the browser and the system decoders.
 
 **Thumbnails stay as placeholders.**
-Settings exposes a single **tool path**: point it at **FFmpeg** (jellyfin-ffmpeg works too) or **ffmpegthumbnailer** — a configured path is used as-is. Leave it empty to auto-detect: ffmpegthumbnailer wins when both are installed (10% seek, embedded covers), otherwise whichever exists. Poster failures fall back to FFmpeg; WebP thumbnails still come from FFmpeg only, so keep `ffmpeg` next to it or on `PATH`.
+Thumbnails rely on an external media tool. Set its executable (or install directory) in Settings → tool path, or leave it empty to auto-detect on `PATH`. Make sure the tool is installed and can read the media files, then rescan.
 
 **Copy or move says it exceeds the limit.**
 The default cap is 100 selected items and 2 GiB per operation, adjustable under `[server.limits]`. Larger jobs belong in the terminal with `cp` / `mv`.
