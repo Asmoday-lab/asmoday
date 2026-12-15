@@ -622,7 +622,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         auth.set_must_change_password(user.id, !from_env)?;
         if from_env {
             // 只记来源，绝不打印密码（与 --reset-password 的 env 分支一致）
-            crate::log_info!("no administrator yet; created user 'admin' from ASMODAY_BOOTSTRAP_PASSWORD");
+            crate::log_info!(
+                "no administrator yet; created user 'admin' from ASMODAY_BOOTSTRAP_PASSWORD"
+            );
         } else {
             crate::log_info!("no administrator yet; created user 'admin'");
             print_one_time_password(&password, Some(&urls), None);
