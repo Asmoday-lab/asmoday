@@ -11,7 +11,8 @@ import { defineConfig } from 'vite'
  */
 const videoJsElements = new Set(['video-player', 'video-neutral-skin'])
 
-const API_TARGET = 'http://127.0.0.1:4242'
+// 开发期后端地址：默认本机，可用 ASMODAY_DEV_API 指向局域网真机（如 mi5x）
+const API_TARGET = process.env.ASMODAY_DEV_API || 'http://127.0.0.1:4242'
 
 // 前端产物输出到仓库根的 dist/，供 rust-embed 打包进单二进制（见设计文档 2.3 / 9.1）
 export default defineConfig({

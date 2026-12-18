@@ -2121,7 +2121,7 @@ useEventListener(window, 'keydown', onKey)
         </span>
         <!-- 重新扫描（v4.9.2）：以前塞在「更多」里，改完挂载点根本找不到入口 -->
         <button
-          class="grid size-7 place-items-center rounded-md transition-colors hover:bg-elevated hover:text-ink disabled:opacity-50"
+          class="grid size-8 place-items-center rounded-lg transition-colors hover:bg-elevated hover:text-ink disabled:opacity-50"
           :title="t('gallery.toolbar.rescan')"
           :disabled="refreshing"
           data-testid="gallery-rescan"

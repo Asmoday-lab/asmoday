@@ -2891,7 +2891,7 @@ onBeforeUnmount(() => {
           <span class="text-[14px] font-medium text-ink">{{ t('files.roots.title') }}</span>
           <span
             v-if="rootsImplicit"
-            class="rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted"
+            class="rounded-lg bg-elevated px-1.5 py-0.5 text-[11px] text-muted"
             :title="t('files.roots.implicitHint')"
           >
             {{ t('files.roots.implicit') }}
@@ -2985,7 +2985,7 @@ onBeforeUnmount(() => {
               一滑就点到上传；现在中间留弹性空隙 + 竖分隔线，窄屏直接拆两行（导航在上、动作
               在下），触屏也不会跨区误触。 -->
             <header
-              class="flex shrink-0 flex-col border-b border-line bg-panel md:h-11 md:flex-row md:items-center md:px-3"
+              class="flex shrink-0 flex-col border-b border-line bg-panel md:h-12 md:flex-row md:items-center md:px-3"
             >
               <!-- 导航区：只放导航，点击目标不再和动作按钮相邻 -->
               <nav
@@ -2993,7 +2993,7 @@ onBeforeUnmount(() => {
                 data-testid="breadcrumb"
               >
                 <button
-                  class="touch-target grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
+                  class="touch-target grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
                   :title="t('files.toolbar.up')"
                   :disabled="!canGoUp"
                   data-testid="toolbar-up"
@@ -3001,13 +3001,13 @@ onBeforeUnmount(() => {
                 >
                   <AppIcon name="arrowLeft" :size="15" />
                 </button>
-                <span class="h-4 w-px shrink-0 bg-line" aria-hidden="true" />
+                <span class="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
 
                 <!-- 路径用「/」分段而不是 chevron：与顶栏「页面 > 子页」的层级箭头区分开，
                      一眼能看出这里是文件路径，不是又一套面包屑 -->
                 <div class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[13px]">
                   <button
-                    class="grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+                    class="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink"
                     :title="t('files.toolbar.home')"
                     data-testid="breadcrumb-home"
                     @click="goHome"
@@ -3025,14 +3025,14 @@ onBeforeUnmount(() => {
                     <!-- 当前目录不可点：以前点它等于原地刷新一次，是最常见的误触 -->
                     <span
                       v-if="index === crumbs.length - 1"
-                      class="max-w-[200px] shrink-0 truncate rounded px-1.5 py-1 font-medium text-ink"
+                      class="max-w-[200px] shrink-0 truncate rounded-lg px-1.5 py-1 font-medium text-ink"
                       :title="crumb.label"
                       data-testid="breadcrumb-current"
                       >{{ crumb.label }}</span
                     >
                     <button
                       v-else
-                      class="max-w-[160px] shrink-0 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                      class="max-w-[160px] shrink-0 truncate rounded-lg px-1.5 py-1 text-muted transition-colors hover:bg-elevated hover:text-ink"
                       :title="crumb.label"
                       @click="open(crumb.path, 1, { push: true })"
                     >
@@ -3044,7 +3044,7 @@ onBeforeUnmount(() => {
                 <!-- 只读挂载点：全部变更入口置灰并带 Tooltip（设计文档 8.4 第 7 条） -->
                 <span
                   v-if="readonly"
-                  class="hidden shrink-0 items-center gap-1 rounded bg-elevated px-1.5 py-0.5 text-[11px] text-muted sm:flex"
+                  class="hidden shrink-0 items-center gap-1 rounded-lg bg-elevated px-1.5 py-0.5 text-[11px] text-muted sm:flex"
                   :title="t('files.readonly.tooltip')"
                   data-testid="readonly-badge"
                 >
@@ -3062,7 +3062,7 @@ onBeforeUnmount(() => {
                   <div class="relative shrink-0">
                     <button
                       ref="newTriggerEl"
-                      class="touch-chip flex items-center gap-1 rounded-md border border-line px-2 py-1.5 text-xs text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-line"
+                      class="touch-chip flex h-8 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-line"
                       :disabled="!canWrite"
                       :title="canWrite ? t('files.toolbar.new') : t('files.readonly.tooltip')"
                       data-testid="new-entry"
@@ -3093,7 +3093,7 @@ onBeforeUnmount(() => {
                   </div>
 
                   <button
-                    class="touch-chip flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    class="touch-chip flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                     :disabled="!canWrite"
                     :title="canWrite ? t('files.toolbar.uploadHint') : t('files.readonly.tooltip')"
                     data-testid="toolbar-upload"
@@ -3108,7 +3108,7 @@ onBeforeUnmount(() => {
                 <!-- 视图控制：刷新 / 搜索 / 排序 / 隐藏文件 / 网格列表（都不改目录内容，与主操作分开） -->
                 <div class="ml-auto flex shrink-0 items-center gap-1">
                   <button
-                    class="touch-target grid size-7 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+                    class="touch-target grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink"
                     :title="t('files.toolbar.refresh')"
                     data-testid="toolbar-refresh"
                     @click="open(currentPath)"
@@ -3118,7 +3118,7 @@ onBeforeUnmount(() => {
                   </button>
 
                   <div class="relative hidden w-44 shrink-0 sm:block md:w-40 xl:w-60">
-                    <span class="absolute left-2 top-1/2 -translate-y-1/2 text-muted">
+                    <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted">
                       <AppIcon name="search" :size="13" />
                     </span>
                     <input
@@ -3130,7 +3130,7 @@ onBeforeUnmount(() => {
                             ? t('files.toolbar.searchPlaceholderDeep')
                             : t('files.toolbar.searchPlaceholder')
                       "
-                      class="w-full rounded-full border border-line bg-elevated py-1 pl-7 text-[12px] text-ink outline-none focus:border-accent"
+                      class="h-8 w-full rounded-lg border border-line bg-elevated pl-8 text-[12px] text-ink outline-none focus:border-accent"
                       :class="searchTerm ? 'pr-12' : 'pr-7'"
                       @input="scheduleSearch"
                       @keydown.esc="clearSearch"
@@ -3163,7 +3163,7 @@ onBeforeUnmount(() => {
 
                   <!-- 窄屏没有常驻搜索框：一个按钮展开第二行，手机也能搜（设计文档 8.6） -->
                   <button
-                    class="touch-target grid size-7 shrink-0 place-items-center rounded-md transition-colors hover:bg-elevated sm:hidden"
+                    class="touch-target grid size-8 shrink-0 place-items-center rounded-lg transition-colors hover:bg-elevated sm:hidden"
                     :class="mobileSearchOpen ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'"
                     :title="t('files.toolbar.search')"
                     data-testid="mobile-search-toggle"
@@ -3177,7 +3177,7 @@ onBeforeUnmount(() => {
                   <div class="relative shrink-0">
                     <button
                       ref="sortTriggerEl"
-                      class="touch-chip flex shrink-0 items-center gap-1 rounded-md border border-line px-2 py-1.5 text-xs text-ink transition-colors hover:border-accent/50"
+                      class="touch-chip flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-line px-2.5 text-xs text-ink transition-colors hover:border-accent/50"
                       :title="sortLabel"
                       data-testid="sort-menu"
                       :aria-expanded="sortMenuOpen"
@@ -3230,7 +3230,7 @@ onBeforeUnmount(() => {
 
                   <button
                     v-if="canSeeHidden"
-                    class="touch-target grid size-7 shrink-0 place-items-center rounded-md transition-colors"
+                    class="touch-target grid size-8 shrink-0 place-items-center rounded-lg transition-colors"
                     :class="showHidden ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-elevated hover:text-ink'"
                     :title="showHidden ? t('files.toolbar.hideHidden') : t('files.toolbar.showHidden')"
                     data-testid="toggle-hidden"
@@ -3242,7 +3242,7 @@ onBeforeUnmount(() => {
 
                   <!-- FileBrowser 同款：一个按钮循环 列表→网格→画廊，图标是下一个视图 -->
                   <button
-                    class="grid size-6 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+                    class="grid size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink"
                     :title="t('files.toolbar.viewNext', { view: t(`files.toolbar.view.${nextView}`) })"
                     data-testid="view-cycle"
                     @click="cycleView"
@@ -3260,7 +3260,7 @@ onBeforeUnmount(() => {
         data-testid="mobile-search-row"
       >
         <div class="relative min-w-0 flex-1">
-          <span class="absolute left-2 top-1/2 -translate-y-1/2 text-muted">
+          <span class="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
             <AppIcon name="search" :size="13" />
           </span>
           <input
@@ -3273,7 +3273,7 @@ onBeforeUnmount(() => {
                   ? t('files.toolbar.searchPlaceholderDeep')
                   : t('files.toolbar.searchPlaceholder')
             "
-            class="w-full rounded-full border border-line bg-elevated py-1.5 pl-7 pr-7 text-[13px] text-ink outline-none focus:border-accent"
+            class="h-9 w-full rounded-lg border border-line bg-elevated pl-9 pr-8 text-[13px] text-ink outline-none focus:border-accent"
             enterkeyhint="search"
             @input="scheduleSearch"
           />
@@ -3333,7 +3333,7 @@ onBeforeUnmount(() => {
             </p>
             <p class="mt-1 max-w-sm text-xs text-muted">{{ error.message }}</p>
             <button
-              class="mt-4 rounded-md border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
+              class="mt-4 rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               @click="boot"
             >
               {{ t('files.list.backToRoots') }}
@@ -3462,11 +3462,11 @@ onBeforeUnmount(() => {
                   </span>
                 </span>
                 <span class="min-w-0 flex-1">
-                  <span class="block truncate text-[13px] leading-tight text-ink">
+                  <span class="entry-name block truncate text-[13px] leading-tight text-ink">
                     {{ entry.name }}
                   </span>
                   <!-- FileBrowser 卡片第二行：文件夹只有时间，文件是「大小 · 时间」 -->
-                  <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted">
+                  <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted tabular-nums">
                     {{
                       isFolderEntry(entry)
                         ? formatTime(entry.modified)
@@ -3597,7 +3597,7 @@ onBeforeUnmount(() => {
               </span>
               <!-- 图标盒：图片/视频出真缩略图（与网格同源缓存），其余类型用类型图标 -->
               <span
-                class="relative grid size-5 shrink-0 place-items-center overflow-hidden rounded"
+                class="relative grid size-5 shrink-0 place-items-center overflow-hidden rounded-lg"
                 :class="toneFor(entry)"
               >
                 <img
@@ -3616,16 +3616,16 @@ onBeforeUnmount(() => {
                   <AppIcon name="arrowUpRight" :size="7" />
                 </span>
               </span>
-              <span class="min-w-0 flex-1 truncate text-ink" :title="entryTitle(entry)">
+              <span class="entry-name min-w-0 flex-1 truncate text-ink" :title="entryTitle(entry)">
                 {{ entry.name }}
                 <span v-if="isSearching && searchParent(entry)" class="ml-1 text-[11px] text-muted">
                   {{ searchParent(entry) }}
                 </span>
               </span>
-              <span class="w-[20%] shrink-0 text-right text-muted whitespace-nowrap">
+              <span class="w-[20%] shrink-0 text-right text-muted whitespace-nowrap tabular-nums">
                 {{ isFolderEntry(entry) ? '—' : formatSize(entry.size) }}
               </span>
-              <span class="hidden w-[24%] shrink-0 text-right text-muted whitespace-nowrap sm:block">
+              <span class="hidden w-[24%] shrink-0 text-right text-muted whitespace-nowrap tabular-nums sm:block">
                 {{ formatTime(entry.modified) }}
               </span>
               <button
@@ -3670,7 +3670,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="hidden sm:inline"> · {{ t('files.list.escToClear') }}</span>
         </span>
-        <span v-else>
+        <span v-else class="tabular-nums">
           {{ t('files.list.total', { count: total }) }}
           <span class="hidden sm:inline">
             · {{ t('files.list.shown', { shown: displayEntries.length }) }}
@@ -3959,6 +3959,12 @@ onBeforeUnmount(() => {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* 目录是导航节点、文件是内容节点：只给目录名一点字重，不引入新颜色。
+   两种视图都带 data-kind，选择器对列表行与网格卡同时生效。 */
+.entry-tile[data-kind='dir'] .entry-name {
+  font-weight: 500;
 }
 
 /* 下拉菜单项（新建/排序）：.menu-item 只在 ContextMenu.vue 的 scoped 样式里，
