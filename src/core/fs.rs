@@ -499,7 +499,17 @@ async fn build_entry(
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs());
     let ext = extension_of_name(&item.name);
-    let (kind, editable) = classify_name(&item.name, ext.as_str(), item.is_dir);
+    let (mut kind, mut editable) = classify_name(&item.name, ext.as_str(), item.is_dir);
+    // 无扩展名文件不能只看后缀：内容像文本就按文本处理（README / LICENSE / 配置等）
+    if kind == "other"
+        && ext.is_empty()
+        && !item.is_dir
+        && !is_symlink
+        && sniff_text_file(&full).await
+    {
+        kind = "text";
+        editable = true;
+    }
 
     // 软链接：跟随解析目标（设计文档 3.2.7）。
     // - 目标信息只对当前页的软链接条目 stat，数量少，不拖累整页性能；
@@ -813,6 +823,71 @@ pub fn classify_name(name: &str, ext: &str, is_dir: bool) -> (&'static str, bool
     ("other", false)
 }
 
+/// 内容嗅探读取的文件前缀大小。
+const TEXT_SNIFF_BYTES: usize = 8 * 1024;
+
+/// 仅凭前缀字节判断「像不像文本」（用于无扩展名文件兜底）。
+///
+/// `truncated` 表示前缀是从更长文件中截取的——此时末尾可能是被切断的多字节
+/// 字符，UTF-8 / GBK 校验要允许这种截断，不能把正常长文本误判成二进制。
+pub fn looks_like_text(bytes: &[u8], truncated: bool) -> bool {
+    if bytes.is_empty() {
+        return !truncated;
+    }
+    // 带 BOM 的 UTF-16 是文本；无 BOM 的 UTF-16 无法可靠识别，按 NUL 规则排除
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        return true;
+    }
+    if bytes.contains(&0u8) {
+        return false;
+    }
+    // 除常见空白/ESC 外的控制字符过多 → 二进制
+    let control = bytes
+        .iter()
+        .filter(|&&b| matches!(b, 0x00..=0x08 | 0x0E..=0x1F | 0x7F))
+        .count();
+    if control * 100 > bytes.len() {
+        return false;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(_) => true,
+        Err(err) => {
+            if truncated && err.error_len().is_none() && err.valid_up_to() > 0 {
+                return true;
+            }
+            // GBK / GB18030 兜底（同样允许末尾被截断一个字节）
+            if !encoding_rs::GBK.decode_without_bom_handling(bytes).1 {
+                return true;
+            }
+            truncated
+                && bytes.len() > 1
+                && !encoding_rs::GBK
+                    .decode_without_bom_handling(&bytes[..bytes.len() - 1])
+                    .1
+        }
+    }
+}
+
+/// 读取文件前缀判断是否是文本；打不开或读取失败按「不是文本」处理。
+pub async fn sniff_text_file(path: &Path) -> bool {
+    use tokio::io::AsyncReadExt;
+    let Ok(mut file) = tokio::fs::File::open(path).await else {
+        return false;
+    };
+    let mut buf = vec![0u8; TEXT_SNIFF_BYTES + 1];
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]).await {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(_) => return false,
+        }
+    }
+    let truncated = filled > TEXT_SNIFF_BYTES;
+    let end = filled.min(TEXT_SNIFF_BYTES);
+    looks_like_text(&buf[..end], truncated)
+}
+
 // ---------------------------------------------------------------------------
 // HTTP Range
 // ---------------------------------------------------------------------------
@@ -1122,6 +1197,23 @@ mod tests {
         assert_eq!(classify_name("dir", "", true), ("dir", false));
         // .ts 是 TypeScript，不是 MPEG-TS 视频
         assert_eq!(classify_name("router.ts", "ts", false), ("text", true));
+    }
+
+    #[test]
+    fn sniffs_extensionless_text_by_content() {
+        assert!(looks_like_text(b"hello\nworld\n", false));
+        assert!(looks_like_text("中文内容".as_bytes(), false));
+        assert!(looks_like_text(b"#!/bin/sh\necho hi\n", false));
+        // ELF / PNG 这类二进制不能被当文本
+        assert!(!looks_like_text(b"\x7fELF\x02\x01\x01\x00", false));
+        assert!(!looks_like_text(
+            &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A],
+            false
+        ));
+        // 前缀恰好在 UTF-8 多字节字符中间截断，仍算文本
+        let mut sample = "中".repeat(3000).into_bytes();
+        sample.truncate(TEXT_SNIFF_BYTES);
+        assert!(looks_like_text(&sample, true));
     }
 
     fn plain(name: &str, is_dir: bool) -> RawEntry {

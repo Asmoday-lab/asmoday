@@ -719,7 +719,10 @@ pub async fn read_text(
         .unwrap_or_default();
     let ext = fs::extension_of_name(&name);
     let (kind, editable) = fs::classify_name(&name, &ext, false);
-    if kind != "text" || !editable {
+    // 无扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
+    let text_like = (kind == "text" && editable)
+        || (kind == "other" && ext.is_empty() && fs::sniff_text_file(&path).await);
+    if !text_like {
         return fail_code(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "E_NOT_TEXT",
@@ -809,7 +812,10 @@ pub async fn write_text(
         .unwrap_or_default();
     let ext = fs::extension_of_name(&name);
     let (kind, editable) = fs::classify_name(&name, &ext, false);
-    if kind != "text" || !editable {
+    // 无扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
+    let text_like = (kind == "text" && editable)
+        || (kind == "other" && ext.is_empty() && fs::sniff_text_file(&path).await);
+    if !text_like {
         // 与读接口同一个码：前端只需一条 i18n 文案
         return fail_code(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -1209,25 +1215,26 @@ pub async fn search(
         Err(err) => return fs_error(err),
     };
 
-    let items: Vec<_> = page
-        .hits
-        .iter()
-        .map(|hit| {
-            let ext = fs::extension_of_name(&hit.name);
-            let (kind, editable) = fs::classify_name(&hit.name, &ext, hit.is_dir);
-            json!({
-                "name": hit.name,
-                "path": fs::normalize_display(&hit.abs),
-                // 相对搜索根的 POSIX 路径：结果列表要告诉用户「这条在哪个子目录」
-                "rel": hit.rel,
-                "is_dir": hit.is_dir,
-                "size": hit.size,
-                "kind": kind,
-                "ext": ext,
-                "editable": editable,
-            })
-        })
-        .collect();
+    let mut items = Vec::with_capacity(page.hits.len());
+    for hit in &page.hits {
+        let ext = fs::extension_of_name(&hit.name);
+        let (mut kind, mut editable) = fs::classify_name(&hit.name, &ext, hit.is_dir);
+        if kind == "other" && ext.is_empty() && !hit.is_dir && fs::sniff_text_file(&hit.abs).await {
+            kind = "text";
+            editable = true;
+        }
+        items.push(json!({
+            "name": hit.name,
+            "path": fs::normalize_display(&hit.abs),
+            // 相对搜索根的 POSIX 路径：结果列表要告诉用户「这条在哪个子目录」
+            "rel": hit.rel,
+            "is_dir": hit.is_dir,
+            "size": hit.size,
+            "kind": kind,
+            "ext": ext,
+            "editable": editable,
+        }));
+    }
 
     Json(json!({
         "items": items,
