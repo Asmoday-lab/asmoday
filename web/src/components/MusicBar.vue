@@ -179,6 +179,32 @@ function onVolumeInput(event: Event) {
   volume.set(Number((event.target as HTMLInputElement).value))
 }
 
+/**
+ * 滚轮调音量：鼠标停在声音键或音量条上时上下滚，每格步进 5%。
+ * 不同浏览器/设备的 deltaY 单位不同（像素 / 行 / 页），触控板还会连发很小的 delta，
+ * 所以先统一换算成像素再累计，满 100px 才走一格，避免触控板轻轻一划音量就跳到底。
+ */
+const WHEEL_STEP = 0.05
+const WHEEL_UNIT_PX = 100
+const wheelAccum = new WeakMap<EventTarget, number>()
+
+function onVolumeWheel(event: WheelEvent) {
+  if (!event.deltaY) return
+  const unit =
+    event.deltaMode === 1 ? WHEEL_UNIT_PX / 3 : event.deltaMode === 2 ? WHEEL_UNIT_PX : 1
+  const target = event.currentTarget as EventTarget
+  const total = (wheelAccum.get(target) ?? 0) + event.deltaY * unit
+  const steps = Math.trunc(total / WHEEL_UNIT_PX)
+  if (steps === 0) {
+    wheelAccum.set(target, total)
+    return
+  }
+  wheelAccum.set(target, total - steps * WHEEL_UNIT_PX)
+  // 滚轮向上（deltaY < 0）为调大；按 1% 取整，避免浮点误差写进 localStorage
+  const next = Math.round((volume.sliderValue - steps * WHEEL_STEP) * 100) / 100
+  volume.set(next)
+}
+
 /** 声音键：静音/取消静音 + 开合竖排滑条（参考稿 volBtn 同款双动作） */
 function toggleVolume() {
   volume.toggle()
@@ -673,6 +699,7 @@ onBeforeUnmount(() => {
                   :title="volumeTitle"
                   data-testid="music-bar-volume"
                   @click="toggleVolume"
+                  @wheel.prevent="onVolumeWheel"
                 >
                   <AppIcon :name="volumeIcon" :size="15" />
                 </button>
@@ -697,6 +724,7 @@ onBeforeUnmount(() => {
                       :style="{ backgroundImage: volumeBackground }"
                       data-testid="music-volume-slider"
                       @input="onVolumeInput"
+                      @wheel.prevent="onVolumeWheel"
                     />
                   </div>
                 </div>
@@ -713,6 +741,7 @@ onBeforeUnmount(() => {
                 class="music-range is-volume hidden w-16 min-w-0 shrink-0 cursor-pointer lg:block"
                 :style="{ backgroundImage: volumeBackground }"
                 @input="onVolumeInput"
+                @wheel.prevent="onVolumeWheel"
               />
 
               <!-- 模式键：桌面 32px 方角描边（参考稿 .mode-btn），非列表循环时 accent 高亮 -->
@@ -842,6 +871,7 @@ onBeforeUnmount(() => {
               :title="volumeTitle"
               data-testid="music-bar-mini-volume"
               @click="onMiniVolumeClick"
+              @wheel.prevent="onVolumeWheel"
               @mouseenter="canHover && openMiniVol()"
               @mouseleave="scheduleMiniVolClose"
             >
@@ -918,6 +948,7 @@ onBeforeUnmount(() => {
             :style="{ backgroundImage: volumeBackground }"
             data-testid="music-mini-volume-slider"
             @input="onVolumeInput"
+            @wheel.prevent="onVolumeWheel"
           />
         </div>
 
