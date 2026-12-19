@@ -1259,7 +1259,7 @@ interface EditorState {
   /** 原文混用 LF 与 CRLF（后端按多数派定风格，保存后统一） */
   mixedEol: boolean
   readonly: boolean
-  /** 含无法解码字节：UTF-8 有损只读预览，禁止编辑与保存 */
+  /** 含无法解码字节：以 `\xNN` 占位编辑，保存时未改动的原始字节原样保留 */
   lossy: boolean
 }
 
@@ -2090,11 +2090,7 @@ function convertToUtf8() {
 async function saveEditor(): Promise<boolean> {
   const state = editor.value
   if (!state || state.saving) return false
-  // 只读挂载点 / 有损预览都不允许写回：后者写回会把 U+FFFD 覆盖进原文件
-  if (state.lossy) {
-    showToast(t('files.editor.lossyNotice'))
-    return false
-  }
+  // 只读挂载点不允许写回（有损文件可以保存：占位字符由后端还原成原始字节）
   if (state.readonly) {
     showToast(t('files.readonly.tooltip'))
     return false
@@ -2731,7 +2727,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            :disabled="editor.saving || editor.readonly || editor.lossy"
+            :disabled="editor.saving || editor.readonly"
             data-testid="editor-save"
             @click="saveEditor"
           >
@@ -2796,7 +2792,7 @@ onBeforeUnmount(() => {
             :content="editor.content"
             :language="editor.language"
             :dark="isDark"
-            :readonly="editor.readonly || editor.lossy"
+            :readonly="editor.readonly"
             @change="onEditorChange"
             @save="saveEditor"
           />
@@ -2811,7 +2807,7 @@ onBeforeUnmount(() => {
             type="button"
             class="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
             :title="t('files.editor.meta.toggle')"
-            :disabled="editor.readonly || editor.lossy"
+            :disabled="editor.readonly"
             @click="metaMenu = !metaMenu"
           >
             <span class="font-mono">{{ encodingLabel(editor.encoding) }}</span>
