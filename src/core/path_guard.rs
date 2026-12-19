@@ -637,7 +637,7 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), FsError> {
             "目标已存在：{}",
             crate::core::fs::normalize_display(to)
         ))),
-        Err(err) => Err(FsError::Io(format!("重命名失败：{err}"))),
+        Err(err) => Err(crate::core::fs::map_io_error(&err, "重命名失败")),
     }
 }
 
@@ -748,11 +748,41 @@ fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
         err.raw_os_error(),
         Some(38) /* ENOSYS */ | Some(22) /* EINVAL */
     ) {
-        std::fs::hard_link(from, to)?;
-        std::fs::remove_file(from)?;
-        return Ok(());
+        return hard_link_or_rename(from, to);
     }
     Err(err)
+}
+
+/// `renameat2(RENAME_NOREPLACE)` 不可用时的降级链。
+///
+/// 1. 优先「硬链接占位 + 删源」（链接本身原子，不覆盖已有目标）；
+/// 2. 文件系统不支持硬链接时（Android 共享存储 sdcardfs / FUSE / FAT 等，
+///    实测 sdcardfs 上 `link` 返回 `EPERM`），退回「存在性预检 + 普通
+///    `rename`」——与 FileBrowser 的改名策略一致（先查目标再 `os.Rename`）。
+///    单管理员场景下预检与改名之间的极小竞态窗口可接受（设计文档「已知限制」）。
+#[cfg(target_os = "linux")]
+fn hard_link_or_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    hard_link_or_rename_with(from, to, std::fs::hard_link)
+}
+
+/// 可注入 `link` 实现的核心逻辑，便于单测模拟「文件系统拒绝硬链接」。
+#[cfg(target_os = "linux")]
+fn hard_link_or_rename_with<F>(from: &Path, to: &Path, link: F) -> std::io::Result<()>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<()>,
+{
+    match link(from, to) {
+        Ok(()) => std::fs::remove_file(from),
+        Err(err) if is_already_exists(&err) => Err(err),
+        // 链接被拒（不支持硬链接）：先查目标是否已存在，再走普通 rename。
+        // 预检若发现已存在仍报冲突；其余错误交给 rename 如实报出。
+        Err(_) => {
+            if std::fs::symlink_metadata(to).is_ok() {
+                return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+            }
+            std::fs::rename(from, to)
+        }
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -1174,5 +1204,86 @@ mod symlink_escape_tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+/// `renameat2` 不可用时的降级链测试（仅 Linux）。
+#[cfg(all(test, target_os = "linux"))]
+mod rename_fallback_tests {
+    use super::*;
+
+    fn unique_dir(tag: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("asmoday-rf-{tag}-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建立测试目录");
+        dir
+    }
+
+    /// EPERM：模拟 Android sdcardfs / FUSE / FAT 拒绝硬链接
+    fn link_unsupported(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from_raw_os_error(1))
+    }
+
+    #[test]
+    fn unsupported_hard_link_falls_back_to_plain_rename() {
+        let dir = unique_dir("fallback");
+        let from = dir.join("src.aac");
+        let to = dir.join("dst.aac");
+        std::fs::write(&from, b"audio").unwrap();
+
+        hard_link_or_rename_with(&from, &to, link_unsupported).unwrap();
+
+        assert!(!from.exists(), "普通 rename 后源文件应不存在");
+        assert_eq!(std::fs::read(&to).unwrap(), b"audio");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fallback_still_refuses_to_overwrite_existing_target() {
+        let dir = unique_dir("conflict");
+        let from = dir.join("src.aac");
+        let to = dir.join("dst.aac");
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+
+        let err = hard_link_or_rename_with(&from, &to, link_unsupported).unwrap_err();
+
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn available_hard_link_keeps_atomic_placeholder_path() {
+        let dir = unique_dir("link");
+        let from = dir.join("src.aac");
+        let to = dir.join("dst.aac");
+        std::fs::write(&from, b"audio").unwrap();
+
+        hard_link_or_rename_with(&from, &to, std::fs::hard_link).unwrap();
+
+        assert!(!from.exists(), "占位成功后应删除源");
+        assert_eq!(std::fs::read(&to).unwrap(), b"audio");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fallback_renames_directories_when_hard_link_unsupported() {
+        let dir = unique_dir("dir");
+        let from = dir.join("album-old");
+        let to = dir.join("album-new");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("track.aac"), b"audio").unwrap();
+
+        hard_link_or_rename_with(&from, &to, link_unsupported).unwrap();
+
+        assert!(!from.exists());
+        assert_eq!(std::fs::read(to.join("track.aac")).unwrap(), b"audio");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
