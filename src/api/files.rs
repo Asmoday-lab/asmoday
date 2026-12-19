@@ -326,7 +326,7 @@ pub async fn raw(
 
     let meta = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta,
-        Err(e) => return fs_error(FsError::Io(format!("读取文件信息失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取文件信息失败")),
     };
     if meta.is_dir() {
         return fs_error(FsError::BadRequest("目标是目录，无法直接读取".to_string()));
@@ -434,10 +434,10 @@ pub async fn raw(
         Some(range) => {
             let mut file = match tokio::fs::File::open(&path).await {
                 Ok(file) => file,
-                Err(e) => return fs_error(FsError::Io(format!("打开文件失败：{e}"))),
+                Err(e) => return fs_error(fs::map_io_error(&e, "打开文件失败")),
             };
             if let Err(e) = file.seek(std::io::SeekFrom::Start(range.start)).await {
-                return fs_error(FsError::Io(format!("定位文件失败：{e}")));
+                return fs_error(fs::map_io_error(&e, "定位文件失败"));
             }
             let limited = file.take(range.len());
             let stream = ReaderStream::new(limited);
@@ -470,7 +470,7 @@ pub async fn raw(
         None => {
             let file = match tokio::fs::File::open(&path).await {
                 Ok(file) => file,
-                Err(e) => return fs_error(FsError::Io(format!("打开文件失败：{e}"))),
+                Err(e) => return fs_error(fs::map_io_error(&e, "打开文件失败")),
             };
             let stream = ReaderStream::new(file);
             let mut response = (StatusCode::OK, Body::from_stream(stream)).into_response();
@@ -691,7 +691,7 @@ pub async fn read_text(
 
     let meta = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta,
-        Err(e) => return fs_error(FsError::Io(format!("读取文件信息失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取文件信息失败")),
     };
     if meta.is_dir() {
         return fail(
@@ -729,7 +729,7 @@ pub async fn read_text(
 
     let raw = match tokio::fs::read(&path).await {
         Ok(bytes) => bytes,
-        Err(e) => return fs_error(FsError::Io(format!("读取文件失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取文件失败")),
     };
 
     // 解不出干净文本就报错，绝不把替换字符（�）喂给编辑器让用户「保存」回磁盘
@@ -794,7 +794,7 @@ pub async fn write_text(
 
     let meta = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta,
-        Err(e) => return fs_error(FsError::Io(format!("读取文件信息失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取文件信息失败")),
     };
     if meta.is_dir() {
         return fail(
@@ -914,11 +914,11 @@ pub async fn write_text(
     };
     if let Err(e) = written {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return fs_error(FsError::Io(format!("写入临时文件失败：{e}")));
+        return fs_error(fs::map_io_error(&e, "写入临时文件失败"));
     }
     if let Err(e) = tokio::fs::rename(&tmp, &path).await {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return fs_error(FsError::Io(format!("替换文件失败：{e}")));
+        return fs_error(fs::map_io_error(&e, "替换文件失败"));
     }
 
     // 原地覆盖：文件内容变了但**父目录 mtime 没变**，媒体库的目录快照会把
@@ -1047,7 +1047,7 @@ pub async fn upload(
     // 流式写盘：内存占用 = 单帧 chunk，与文件大小无关
     let mut file = match tokio::fs::File::create(&tmp).await {
         Ok(file) => file,
-        Err(e) => return fs_error(FsError::Io(format!("写入上传临时文件失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "写入上传临时文件失败")),
     };
     let mut written: u64 = 0;
     let mut body = body;
@@ -1084,7 +1084,7 @@ pub async fn upload(
                 }
                 if let Err(e) = file.write_all_buf(&mut chunk).await {
                     let _ = tokio::fs::remove_file(&tmp).await;
-                    return fs_error(FsError::Io(format!("写入上传临时文件失败：{e}")));
+                    return fs_error(fs::map_io_error(&e, "写入上传临时文件失败"));
                 }
             }
             Some(Err(_)) => {
@@ -1097,7 +1097,7 @@ pub async fn upload(
     }
     if let Err(e) = file.flush().await {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return fs_error(FsError::Io(format!("写入上传临时文件失败：{e}")));
+        return fs_error(fs::map_io_error(&e, "写入上传临时文件失败"));
     }
     drop(file);
 
@@ -1303,7 +1303,7 @@ pub async fn delete(
 
     let meta = match tokio::fs::symlink_metadata(&target).await {
         Ok(meta) => meta,
-        Err(e) => return fs_error(FsError::Io(format!("读取目标信息失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取目标信息失败")),
     };
 
     // per-path 锁与 mutate 版同口径：删同名目标时不能和复制/移动交叉
@@ -1343,7 +1343,7 @@ pub async fn delete(
             }
             Json(json!({ "status": "ok" })).into_response()
         }
-        Err(e) => fs_error(FsError::Io(format!("删除失败：{e}"))),
+        Err(e) => fs_error(fs::map_io_error(&e, "删除失败")),
     }
 }
 
@@ -1373,7 +1373,7 @@ pub async fn subtitle(
 
     let raw = match tokio::fs::read(&path).await {
         Ok(bytes) => decode_subtitle_text(&bytes),
-        Err(e) => return fs_error(FsError::Io(format!("读取字幕失败：{e}"))),
+        Err(e) => return fs_error(fs::map_io_error(&e, "读取字幕失败")),
     };
     let body = if ext == "srt" {
         srt_to_vtt(&raw)

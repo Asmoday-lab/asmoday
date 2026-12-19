@@ -334,16 +334,20 @@ async fn stamp_of_dir(abs: &Path) -> Option<(String, i64)> {
 /// 确定序（目录在前、同组按小写名）是游标能复现位置的唯一依据 ——
 /// `readdir` 的顺序不可依赖，缓存里存的也必须是这个顺序。
 async fn read_entries(abs: &Path) -> Result<Vec<CachedEntry>, FsError> {
-    let mut reader = tokio::fs::read_dir(abs)
-        .await
-        .map_err(|e| FsError::Io(format!("读取目录失败：{e}")))?;
+    let mut reader = tokio::fs::read_dir(abs).await.map_err(|e| {
+        fs::map_io_error(
+            &e,
+            &format!("读取目录失败（{}）", fs::normalize_display(abs)),
+        )
+    })?;
 
     let mut entries: Vec<CachedEntry> = Vec::new();
-    while let Some(entry) = reader
-        .next_entry()
-        .await
-        .map_err(|e| FsError::Io(format!("遍历目录失败：{e}")))?
-    {
+    while let Some(entry) = reader.next_entry().await.map_err(|e| {
+        fs::map_io_error(
+            &e,
+            &format!("遍历目录失败（{}）", fs::normalize_display(abs)),
+        )
+    })? {
         let name = entry.file_name().to_string_lossy().to_string();
         // 搜索一律显示隐藏项：用户敲了关键词就是明确想看，别被 show_hidden 挡住
         if fs::skip_listing_name(abs, &name, true) {

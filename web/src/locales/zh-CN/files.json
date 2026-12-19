@@ -46,7 +46,7 @@
     "searchPlaceholderDeep": "搜索当前目录及子目录…"
   },
   "list": {
-    "forbidden": "无权访问该路径",
+    "forbidden": "权限不足，拒绝访问",
     "failed": "无法打开该目录",
     "backToRoots": "回到挂载点列表",
     "empty": "此目录为空",
@@ -60,7 +60,11 @@
     "uploadFirst": "请先进入一个挂载点再上传",
     "searchFailed": "搜索失败",
     "scanned": "已扫描 {count} 项",
-    "scopeAll": "含子目录"
+    "scopeAll": "含子目录",
+    "forbiddenHint": "当前运行 Asmoday 的账户没有读取这个文件夹的权限。请检查目录权限，或换一个有权限的目录。",
+    "notFound": "目录不存在",
+    "notFoundHint": "该目录可能已被移动或删除。",
+    "failedHint": "读取目录时服务端发生错误，请稍后重试；如果问题持续，请查看服务端日志。"
   },
   "editor": {
     "close": "关闭编辑器",

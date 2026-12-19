@@ -46,7 +46,7 @@
     "searchPlaceholderDeep": "Search this folder and subfolders…"
   },
   "list": {
-    "forbidden": "No access to this path",
+    "forbidden": "Permission denied",
     "failed": "Cannot open this folder",
     "backToRoots": "Back to mounts",
     "empty": "This folder is empty",
@@ -60,7 +60,11 @@
     "uploadFirst": "Open a mount before uploading",
     "searchFailed": "Search failed",
     "scanned": "{count} scanned",
-    "scopeAll": "with subfolders"
+    "scopeAll": "with subfolders",
+    "forbiddenHint": "The account running Asmoday cannot read this folder. Check its permissions or open another folder.",
+    "notFound": "Folder not found",
+    "notFoundHint": "This folder may have been moved or deleted.",
+    "failedHint": "The server hit an error while reading this folder. Try again later, or check the server log if it keeps happening."
   },
   "editor": {
     "close": "Close editor",

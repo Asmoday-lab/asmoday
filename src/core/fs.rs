@@ -580,6 +580,19 @@ pub fn skip_listing_name(dir: &Path, name: &str, show_hidden: bool) -> bool {
     !show_hidden && name.starts_with('.')
 }
 
+/// 底层 IO 错误归码：权限不足（EACCES / EPERM / Windows 拒绝访问）归为
+/// 403 `E_FORBIDDEN`，其余才是 500 `E_INTERNAL`。
+///
+/// 读目录、读文件这类「换个目录或改一下权限就能解决」的问题，不能笼统报成
+/// 「服务器内部错误」——前端既无法解释也帮不了用户排查。
+pub fn map_io_error(err: &std::io::Error, action: &str) -> FsError {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        FsError::Forbidden(format!("{action}：权限不足，拒绝访问"))
+    } else {
+        FsError::Io(format!("{action}：{err}"))
+    }
+}
+
 /// 读取目录第一层并分页。
 ///
 /// 排序固定「目录优先」，其余按指定键升降序；分页结果必须可重现，
@@ -611,13 +624,13 @@ pub async fn list_dir(
 
     let mut reader = tokio::fs::read_dir(dir)
         .await
-        .map_err(|e| FsError::Io(format!("读取目录失败：{e}")))?;
+        .map_err(|e| map_io_error(&e, &format!("读取目录失败（{}）", normalize_display(dir))))?;
 
     let mut items: Vec<RawEntry> = Vec::new();
     while let Some(entry) = reader
         .next_entry()
         .await
-        .map_err(|e| FsError::Io(format!("遍历目录失败：{e}")))?
+        .map_err(|e| map_io_error(&e, &format!("遍历目录失败（{}）", normalize_display(dir))))?
     {
         let name = entry.file_name().to_string_lossy().to_string();
         if skip_listing_name(dir, &name, show_hidden) {
@@ -1361,5 +1374,23 @@ mod tests {
             key: 50,
         };
         assert_eq!(cursor_cmp(&item, ListOrder::Desc, &cur), Ordering::Greater);
+    }
+    /// 权限不足必须归为 403 E_FORBIDDEN，不能落进 500 E_INTERNAL
+    #[test]
+    fn permission_denied_io_maps_to_forbidden() {
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let err = map_io_error(&denied, "读取目录失败");
+        assert!(matches!(err, FsError::Forbidden(_)));
+        assert!(err.message().contains("权限不足"));
+        assert_eq!(crate::api::error::code_of(&err), "E_FORBIDDEN");
+        assert_eq!(
+            crate::api::error::status_of(&err),
+            axum::http::StatusCode::FORBIDDEN
+        );
+
+        let other = std::io::Error::other("boom");
+        let io_err = map_io_error(&other, "读取目录失败");
+        assert!(matches!(io_err, FsError::Io(_)));
+        assert_eq!(crate::api::error::code_of(&io_err), "E_INTERNAL");
     }
 }

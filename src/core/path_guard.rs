@@ -379,11 +379,22 @@ fn has_symlink_component(candidate: &Path, root: &Path) -> bool {
 /// `[system].follow_symlinks = true` 时，经由挂载点内软链接逃出去的路径不再报错，
 /// 但**保留链接前缀**返回（不返回目标真实路径）—— 前端后续请求仍以链接路径寻址，
 /// 否则下一次请求会带着挂载点外的绝对路径回来，被第一道闸直接拒掉。
+/// canonicalize 失败时区分「不存在」与「无权限」：后者必须报 403，
+/// 不能因为一律映射成 NotFound 而误导用户以为目录被删了。
+fn canonicalize_or_err(path: &Path, raw: &str, label: &str) -> Result<PathBuf, FsError> {
+    std::fs::canonicalize(path).map_err(|err| {
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            FsError::Forbidden(format!("{label}：{raw}（权限不足，拒绝访问）"))
+        } else {
+            FsError::NotFound(format!("{label}：{raw}"))
+        }
+    })
+}
+
 pub fn resolve_existing(mount: &MountEntry, raw: &str) -> Result<PathBuf, FsError> {
     let root = mount.canon_root()?;
     let candidate = absolute(mount, raw)?;
-    let canon = std::fs::canonicalize(&candidate)
-        .map_err(|_| FsError::NotFound(format!("路径不存在：{raw}")))?;
+    let canon = canonicalize_or_err(&candidate, raw, "路径不存在")?;
     if crate::core::reserved::is_reserved(&canon) {
         return Err(FsError::Forbidden(
             "该路径属于应用数据目录，不对外开放".to_string(),
@@ -417,8 +428,7 @@ pub fn resolve_existing_nofollow(mount: &MountEntry, raw: &str) -> Result<PathBu
     let (Some(parent), Some(name)) = (candidate.parent(), candidate.file_name()) else {
         return Err(FsError::BadRequest("path 缺少文件名".to_string()));
     };
-    let parent_canon = std::fs::canonicalize(parent)
-        .map_err(|_| FsError::NotFound(format!("路径不存在：{raw}")))?;
+    let parent_canon = canonicalize_or_err(parent, raw, "路径不存在")?;
     if crate::core::reserved::is_reserved(&parent_canon) {
         return Err(FsError::Forbidden(
             "该路径属于应用数据目录，不对外开放".to_string(),
@@ -448,8 +458,7 @@ pub fn resolve_child(mount: &MountEntry, parent: &str, name: &str) -> Result<Pat
     validate_name(name)?;
 
     let parent_raw = absolute(mount, parent)?;
-    let parent_canon = std::fs::canonicalize(&parent_raw)
-        .map_err(|_| FsError::NotFound(format!("目录不存在：{parent}")))?;
+    let parent_canon = canonicalize_or_err(&parent_raw, parent, "目录不存在")?;
     if crate::core::reserved::is_reserved(&parent_canon) {
         return Err(FsError::Forbidden(
             "该目录属于应用数据目录，不对外开放".to_string(),

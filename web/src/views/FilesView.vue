@@ -1423,6 +1423,41 @@ function describe(err: unknown): { status: number; message: string } {
   return { status: 0, message: err instanceof Error ? err.message : t('common.state.unknownError') }
 }
 
+/**
+ * 目录加载失败页文案：按状态码给出可读的原因与下一步，而不是把
+ * 「服务器内部错误」这类后端术语直接甩给用户（权限不足对齐 FileBrowser）。
+ */
+const listError = computed<{
+  icon: IconName
+  title: string
+  detail: string
+} | null>(() => {
+  const err = error.value
+  if (!err) return null
+  if (err.status === 403) {
+    return {
+      icon: 'lock',
+      title: t('files.list.forbidden'),
+      detail: t('files.list.forbiddenHint'),
+    }
+  }
+  if (err.status === 404) {
+    return {
+      icon: 'folder',
+      title: t('files.list.notFound'),
+      detail: t('files.list.notFoundHint'),
+    }
+  }
+  if (err.status === 0 || err.status >= 500) {
+    return {
+      icon: 'alert',
+      title: t('files.list.failed'),
+      detail: t('files.list.failedHint'),
+    }
+  }
+  return { icon: 'alert', title: t('files.list.failed'), detail: err.message }
+})
+
 // ---------------- 会话缓存：进目录先把上一帧贴出来（v4.6.8） ----------------
 //
 // 每次进入页面照旧全量重新拉取（设计文档 3.2.1：禁止拿旧数据当答案），缓存只负责
@@ -3300,15 +3335,13 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-else-if="error" class="grid h-full place-items-center px-6 py-10 text-center">
+        <div v-else-if="error && listError" class="grid h-full place-items-center px-6 py-10 text-center">
           <div>
             <span class="mb-3 inline-grid size-12 place-items-center rounded-full bg-elevated text-muted">
-              <AppIcon :name="error.status === 403 ? 'lock' : 'alert'" :size="22" />
+              <AppIcon :name="listError.icon" :size="22" />
             </span>
-            <p class="text-sm font-medium text-ink">
-              {{ error.status === 403 ? t('files.list.forbidden') : t('files.list.failed') }}
-            </p>
-            <p class="mt-1 max-w-sm text-xs text-muted">{{ error.message }}</p>
+            <p class="text-sm font-medium text-ink">{{ listError.title }}</p>
+            <p class="mt-1 max-w-sm text-xs text-muted">{{ listError.detail }}</p>
             <button
               class="mt-4 rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               @click="boot"

@@ -45,7 +45,7 @@
   "INTERNAL": "Internal server error",
   "COVER_NOT_FOUND": "This track has no embedded cover",
   "E_UNAUTHORIZED": "Please sign in first",
-  "E_FORBIDDEN": "You are not allowed to do that",
+  "E_FORBIDDEN": "Permission denied",
   "E_READONLY": "This mount is read-only",
   "E_NOT_FOUND": "Target not found",
   "E_NOT_TEXT": "This file is not text and cannot be opened in the editor",
