@@ -16,6 +16,7 @@ import AppIcon from '../components/AppIcon.vue'
 import EditorMenu from '../components/EditorMenu.vue'
 import IconPicker from '../components/IconPicker.vue'
 import PasswordInput from '../components/PasswordInput.vue'
+import ServiceTargetInput from '../components/ServiceTargetInput.vue'
 import type { IconName } from '../components/icons'
 import { authApi } from '../api/auth'
 
@@ -589,6 +590,17 @@ function onRawChange(value: string) {
   rawDirty.value = true
 }
 
+/** 与后端一致只接受 http/https；这里再校验一次 host，避免保存 `http://` 这种空壳地址 */
+function isHttpTarget(value: string): boolean {
+  if (!/^https?:\/\//.test(value)) return false
+  try {
+    const url = new URL(value)
+    return url.hostname.length > 0
+  } catch {
+    return false
+  }
+}
+
 /** 与后端 `config.rs::validate()` 同口径：ASCII 字母数字、`-`、`_`，大小写敏感去重 */
 const SERVICE_ID_PATTERN = /^[A-Za-z0-9_-]+$/
 const serviceIssues = computed(() => {
@@ -601,7 +613,11 @@ const serviceIssues = computed(() => {
     const first = seen.get(id)
     if (first !== undefined) return t('settings.advanced.duplicateId', { id, first: first + 1 })
     seen.set(id, index)
-    if (!/^https?:\/\//.test(service.target_url.trim())) {
+    const target = service.target_url.trim()
+    if (target === 'http://' || target === 'https://') {
+      return t('settings.advanced.emptyTarget', { id })
+    }
+    if (!isHttpTarget(target)) {
       return t('settings.advanced.invalidTarget', { id })
     }
     return ''
@@ -1739,12 +1755,7 @@ onBeforeUnmount(() => {
                 class="w-32 rounded-lg border border-line bg-elevated px-2 py-1.5 text-xs text-ink outline-none focus:border-accent"
                 data-testid="service-name"
               />
-              <input
-                v-model="service.target_url"
-                placeholder="http://192.168.1.50:3000"
-                class="min-w-0 flex-1 rounded-lg border border-line bg-elevated px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-accent"
-                data-testid="service-target"
-              />
+              <ServiceTargetInput v-model="service.target_url" />
               <button
                 type="button"
                 class="text-muted hover-danger"

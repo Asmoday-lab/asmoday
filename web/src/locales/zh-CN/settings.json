@@ -188,7 +188,7 @@
     "emptyId": "第 {index} 条外部服务的 ID 不能为空",
     "invalidId": "ID「{id}」只能包含字母、数字、- 和 _",
     "duplicateId": "ID「{id}」与第 {first} 条重复",
-    "invalidTarget": "「{id}」的目标地址必须以 http:// 或 https:// 开头",
+    "invalidTarget": "「{id}」的目标地址格式不正确",
     "newMount": "新挂载点",
     "newService": "新服务",
     "resetHint": "恢复默认值只会作用于通用与媒体面板；挂载点、外部服务需手动修改。",
@@ -196,7 +196,11 @@
     "mountReadonlyHint": "只读挂载点：后端拒绝一切写入，前端隐藏变更入口",
     "mountNameAuto": "默认取目录名",
     "remove": "移除",
-    "mountNameAutoPrefix": "自动：{name}"
+    "mountNameAutoPrefix": "自动：{name}",
+    "serviceScheme": "协议",
+    "serviceTarget": "目标地址",
+    "serviceTargetPlaceholder": "192.168.1.50:3000",
+    "emptyTarget": "「{id}」的目标地址不能为空"
   },
   "safety": {
     "HOST_ALL_INTERFACES_NO_SSL": "监听地址为 0.0.0.0 且未启用 SSL：服务暴露在所有网卡上。若要暴露到公网，请前置 Caddy/Nginx 等 HTTPS 反向代理。",
