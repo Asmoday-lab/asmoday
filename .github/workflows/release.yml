@@ -98,9 +98,9 @@ jobs:
           body_path: release_body.md
           generate_release_notes: true
           overwrite_files: true
-          # tag 发版不设 Latest（make_latest:false）：beta 版本不需要 Latest 标志；
-          # 注意不能靠 tag 名含 `-` 判断 prerelease（tag 本身都含连字符，历史教训：
-          # v2026.12.03-beta.4 曾被误标成 prerelease），这里保持 prerelease:false，
-          # 只用 make_latest 显式关闭 Latest。
-          prerelease: false
-          make_latest: false
+          # beta 版本不设 Latest 标志：必须显式标成 prerelease（Pre-release），
+          # 因为 GitHub 会把最新的非 prerelease release 自动当作 Latest，仅设
+          # make_latest:false 在仓库没有其他 Latest 时仍会被自动顶上 Latest。
+          # 不能靠 tag 名含 `-` 判断（tag 本身都含连字符，历史教训：
+          # v2026.12.03-beta.4 被误标后这里曾特意改成 false，现按 beta 语义改回 true）。
+          prerelease: true

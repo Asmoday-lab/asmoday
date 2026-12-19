@@ -127,8 +127,8 @@ jobs:
 
       # 滚动更新：删掉旧 preview release 连同旧 tag，再以当前 commit 重建。
       # 预览版带 `--prerelease` 标记、不占 `Latest`：GitHub 不允许把 prerelease
-      # 设为 latest；`v*` tag 发版在 release.yml 里也显式 `make_latest: false`，
-      # 即 beta 版本同样不抢 Latest 标志。预览版靠发布时间最新排在 Releases
+      # 设为 latest；`v*` tag 的 beta 发版在 release.yml 里同样标为 prerelease，
+      # 即 beta 版本也不占 Latest 标志。预览版靠发布时间最新排在 Releases
       # 列表顶部并显示 Pre-release 徽章；标题用 Cargo.toml 的版本号，commit 放正文。
       - name: Refresh rolling preview release
         env:
@@ -152,7 +152,7 @@ jobs:
           - 构建时间：${DATE}（UTC）
 
           本 Release 带 \`Pre-release\` 标记、不占用 \`Latest\`（\`v*\` tag 的 beta 发版
-          同样不设 \`Latest\`）。预览包未经完整发版验证，只建议尝鲜与验证修复，不建议作为长期部署。
+          同样标为 Pre-release，不占 \`Latest\`）。预览包未经完整发版验证，只建议尝鲜与验证修复，不建议作为长期部署。
           EOF
           )
           printf '%s' "$BODY" > preview_body.md
