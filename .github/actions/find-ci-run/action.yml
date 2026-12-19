@@ -1,0 +1,111 @@
+name: Find CI run with artifacts
+description: >
+  Locate a successful CI (push on main) workflow run for the given commit whose
+  preview build artifacts can be reused for release / docker packaging. Waits a
+  short time for the run to appear and finish; outputs an empty run_id when no
+  reusable artifacts are available so callers can fall back to building.
+
+inputs:
+  sha:
+    description: Commit SHA to look up
+    required: true
+  token:
+    description: GitHub token with actions:read permission
+    required: true
+  repo:
+    description: Repository in owner/name form
+    required: true
+
+outputs:
+  run_id:
+    description: Successful CI run id, or empty when unavailable
+    value: ${{ steps.find.outputs.run_id }}
+
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPO: ${{ inputs.repo }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        set -euo pipefail
+        run_id=""
+        started=$SECONDS
+        # CI 正常 5 分钟左右；最多等 20 分钟，超时回退重新构建
+        deadline=$((SECONDS + 1200))
+        seen=0
+
+        while (( SECONDS < deadline )); do
+          body=$(curl -fsSL --max-time 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=30" || true)
+
+          sel=$(printf '%s' "$body" | python3 -c '
+        import json, sys
+        try:
+            runs = json.load(sys.stdin).get("workflow_runs", [])
+        except Exception:
+            print("")
+            sys.exit(0)
+        runs = [r for r in runs if r.get("name") == "CI" and r.get("head_sha") == sys.argv[1]]
+        if runs:
+            r = max(runs, key=lambda x: x.get("id", 0))
+            print(r.get("id", ""), r.get("status", ""), r.get("conclusion", ""))
+        ' "$SHA" 2>/dev/null || true)
+
+          if [[ -n "$sel" ]]; then
+            seen=1
+            read -r id status conclusion <<<"$sel"
+            if [[ "$status" == "completed" ]]; then
+              if [[ "$conclusion" == "success" ]]; then
+                run_id="$id"
+              fi
+              break
+            fi
+          elif (( seen == 0 && SECONDS - started >= 60 )); then
+            # 60 秒内没有出现对应 CI run（例如 tag 不在 main 推送链上），立即回退
+            break
+          fi
+          sleep 15
+        done
+
+        # 成功 run 还要确认三平台 artifacts 都在且未过期（默认保留 3 天），
+        # 否则下载阶段会失败，不如直接回退重新构建
+        if [[ -n "$run_id" ]]; then
+          arts=$(curl -fsSL --max-time 20 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$REPO/actions/runs/$run_id/artifacts?per_page=30" || true)
+          ready=$(printf '%s' "$arts" | python3 -c '
+        import json, sys
+        need = {
+            "x86_64-pc-windows-msvc",
+            "x86_64-unknown-linux-musl",
+            "aarch64-unknown-linux-musl",
+        }
+        try:
+            arts = json.load(sys.stdin).get("artifacts", [])
+        except Exception:
+            print("no")
+            sys.exit(0)
+        have = {a.get("name") for a in arts if not a.get("expired")}
+        print("yes" if need <= have else "no")
+        ' 2>/dev/null || true)
+          if [[ "$ready" != "yes" ]]; then
+            echo "CI run $run_id 的产物不完整或已过期，回退重新构建"
+            run_id=""
+          fi
+        fi
+
+        echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+        if [[ -n "$run_id" ]]; then
+          echo "复用 CI run $run_id 的构建产物"
+        else
+          echo "没有可复用的成功 CI 产物，回退重新构建"
+        fi

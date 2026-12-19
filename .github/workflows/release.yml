@@ -1,7 +1,12 @@
 name: release
 
-# 打 v* tag 即发版。构建逻辑抽在 build-binaries.yml（与 preview 共用），本文件只
-# 负责触发与把产物挂到 GitHub Release。
+# 打 v* tag 即发版。构建逻辑抽在 build-binaries.yml（与 preview 共用）。
+#
+# 产物复用：优先复用同一提交在 main 推送时 CI 已构建好的 preview 产物
+# （build-binaries.yml 同一份输入，产物等价；artifact 保留 3 天），通过
+# actions/find-ci-run 定位成功的 CI run 后 `gh run download` 直接发布，不再
+# 重新编译；找不到可用 CI 产物（tag 不在 main 推送链、CI 失败、artifact 过期）
+# 时回退到 build-binaries.yml 现场构建，保证发版不被卡住。
 #
 # 版本号规则（2026-12-03 起）：tag 用 `vYYYY.MM.DD-beta.N`（日期为发版当天，
 # N 为当天第几次发版，从 1 起）；Cargo 版本同步为 `YYYY.M.D-beta.N`（去掉前导零，
@@ -21,7 +26,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 先定位同一提交在 main 上成功的 CI run；拿到 run_id 就复用它的 preview 产物，
+  # 拿不到（输出为空）才走下面的 binaries 重新构建。
+  locate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Find reusable CI artifacts
+        id: find
+        uses: ./.github/actions/find-ci-run
+        with:
+          sha: ${{ github.sha }}
+          token: ${{ github.token }}
+          repo: ${{ github.repository }}
+
   binaries:
+    needs: locate
+    # 定位 job 意外失败时也要能走回退构建
+    if: ${{ always() && needs.locate.outputs.run_id == '' }}
     uses: ./.github/workflows/build-binaries.yml
     permissions:
       contents: read
@@ -30,11 +58,14 @@ jobs:
   # 过滤产物并发布
   # ==========================================
   release:
-    needs: binaries
-    # 构建整体成功才发版：一个目标挂了就发半套产物，用户下到的是缺件版本
-    if: ${{ always() && needs.binaries.result == 'success' }}
+    needs: [locate, binaries]
+    # 复用 CI 产物成功，或回退构建整体成功，才发版；一个目标挂了就不发半套产物
+    if: ${{ always() && (needs.locate.outputs.run_id != '' || needs.binaries.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
     steps:
       # 0. checkout 仅为提取注释标签（git tag -a）的附言作 Release 正文；
       #    此前该 job 只下载 artifact，git 命令在非仓库目录里必然失败
@@ -43,8 +74,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 1. 将刚才所有构建产物拉下来
-      - name: Download all artifacts
+      # 1. 拉产物：优先下载同提交 CI run 的 preview artifacts（gh run download
+      #    全量下载会按 artifact 名建子目录，与 download-artifact 布局一致）；
+      #    只有回退构建时才从本 run 的 artifacts 取。
+      - name: Download artifacts from CI run
+        if: ${{ needs.locate.outputs.run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.locate.outputs.run_id }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -D dist
+
+      - name: Download all artifacts (fresh build)
+        if: ${{ needs.locate.outputs.run_id == '' }}
         uses: actions/download-artifact@v8
         with:
           path: dist
@@ -54,9 +95,10 @@ jobs:
         run: |
           mkdir -p final_release
 
-          cp dist/x86_64-pc-windows-msvc/asmoday-x86_64-pc-windows-msvc.zip final_release/ || true
-          cp dist/x86_64-unknown-linux-musl/asmoday-x86_64-unknown-linux-musl.tar.gz final_release/ || true
-          cp dist/aarch64-unknown-linux-musl/asmoday-aarch64-unknown-linux-musl.tar.gz final_release/ || true
+          # 用 find 而非固定子目录路径：gh run download 与 download-artifact
+          # 的目录层级可能不同，按文件名收集三种归档最稳
+          find dist -type f \( -name '*.zip' -o -name '*.tar.gz' \) \
+            -exec cp {} final_release/ \;
 
           if [ -z "$(ls -A final_release)" ]; then
             echo "Error: 没有找到任何有效的发布产物！"

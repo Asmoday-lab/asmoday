@@ -3,6 +3,11 @@ name: docker
 # 发布镜像：tag 时构建 amd64 + arm64 两个架构，合并成一个多架构 manifest 推到 GHCR。
 # 路径触发（PR）只做「能不能构建」的校验，不推送。
 #
+# tag 发版优先复用同一提交在 main 推送时 CI 已构建好的 musl 产物（定位成功 CI run
+# 后 `gh run download` 直接拿二进制，走 Dockerfile.prebuilt 打包），不再二次编前端
+# 和 Rust；找不到可用 CI 产物时回退到本工作流完整构建。PR / workflow_dispatch
+# 仍走完整构建（workflow_dispatch 若在 tag 上也会尝试复用）。
+#
 # 为什么不用 buildx 的 QEMU 多平台构建：Rust 在模拟层里编 20 分钟起步，且
 # ring / rusqlite(bundled) 的 C 编译在 QEMU 下偶发编译错误。这里改成在
 # x86 / arm64 两个原生 runner 上各自 `cargo zigbuild`，再用几秒的
@@ -22,9 +27,11 @@ on:
       - docker-compose.yml
       - .dockerignore
       - .github/workflows/docker.yml
+      - .github/actions/**
 
 permissions:
   contents: read
+  actions: read
   packages: write
 
 concurrency:
@@ -32,10 +39,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # tag 发版先看同提交在 main 上有无成功 CI 产物可复用；非 tag 直接输出空跑完整构建
+  locate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Find reusable CI artifacts
+        id: find
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: ./.github/actions/find-ci-run
+        with:
+          sha: ${{ github.sha }}
+          token: ${{ github.token }}
+          repo: ${{ github.repository }}
+
   # ==========================================
   # 每个原生架构：编前端 -> 编 musl 二进制 -> 打镜像
   # ==========================================
   build:
+    needs: locate
     strategy:
       fail-fast: false
       matrix:
@@ -62,9 +90,11 @@ jobs:
           fi
 
       - uses: pnpm/action-setup@v6
+        if: ${{ needs.locate.outputs.run_id == '' }}
         with:
           version: 10
       - uses: actions/setup-node@v5
+        if: ${{ needs.locate.outputs.run_id == '' }}
         with:
           node-version: 26
           cache: pnpm
@@ -72,25 +102,30 @@ jobs:
 
       # rust-embed 在编译期内联 dist，所以后端编译前必须先把前端产物放好
       - name: Build frontend
+        if: ${{ needs.locate.outputs.run_id == '' }}
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
           pnpm run build
 
       - uses: dtolnay/rust-toolchain@stable
+        if: ${{ needs.locate.outputs.run_id == '' }}
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        if: ${{ needs.locate.outputs.run_id == '' }}
         with:
           key: docker-${{ matrix.target }}
 
       - name: Install Zig & cargo-zigbuild
+        if: ${{ needs.locate.outputs.run_id == '' }}
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild
       # mlugg/setup-zig@v1 仍是 node20 action，会触发 GitHub 的
       # "Node.js 20 is deprecated" 警告；上游已停更，改用官方 tarball 直装。
       - name: Install Zig
+        if: ${{ needs.locate.outputs.run_id == '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -108,7 +143,26 @@ jobs:
           "$ZIG_BIN/zig" version
 
       - name: Build binary (musl)
+        if: ${{ needs.locate.outputs.run_id == '' }}
         run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+
+      # tag 发版优先复用同提交 CI 构建好的 musl 产物，避免在容器流水线二次编译
+      - name: Download prebuilt binary from CI
+        if: ${{ needs.locate.outputs.run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.locate.outputs.run_id }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n "$TARGET" -D dist
+          tarball="$(find dist -name "asmoday-${TARGET}.tar.gz" -print -quit)"
+          if [ -z "$tarball" ]; then
+            echo "Error: artifact 中缺少 asmoday-${TARGET}.tar.gz"
+            exit 1
+          fi
+          tar -xzf "$tarball" -C dist
+          cp "dist/asmoday-${TARGET}/asmoday" ./asmoday
 
       - uses: docker/setup-buildx-action@v4
 
@@ -122,6 +176,7 @@ jobs:
       # .dockerignore 排除了 target/（那是 GB 级目录，不能进上下文），
       # 所以先把要打包的二进制放到上下文根目录
       - name: Stage binary for packaging
+        if: ${{ needs.locate.outputs.run_id == '' }}
         run: cp "target/${{ matrix.target }}/release/asmoday" ./asmoday
 
       - name: Package image
