@@ -500,11 +500,12 @@ async fn build_entry(
         .map(|d| d.as_secs());
     let ext = extension_of_name(&item.name);
     let (mut kind, mut editable) = classify_name(&item.name, ext.as_str(), item.is_dir);
-    // 无扩展名文件不能只看后缀：内容像文本就按文本处理（README / LICENSE / 配置等）
+    // 未知扩展名文件按内容兜底（FileBrowser 式检测）：
+    // 扩展名查不到已知类型时，读取前缀判断是否文本（README / known_hosts.old / .bak 等）
     if kind == "other"
-        && ext.is_empty()
         && !item.is_dir
         && !is_symlink
+        && size <= MAX_EDIT_BYTES
         && sniff_text_file(&full).await
     {
         kind = "text";
@@ -823,10 +824,13 @@ pub fn classify_name(name: &str, ext: &str, is_dir: bool) -> (&'static str, bool
     ("other", false)
 }
 
+/// 文本在线预览/编辑的大小上限（8 MiB）；列表嗅探与编辑器读写共用同一口径。
+pub const MAX_EDIT_BYTES: u64 = 8 * 1024 * 1024;
+
 /// 内容嗅探读取的文件前缀大小。
 const TEXT_SNIFF_BYTES: usize = 8 * 1024;
 
-/// 仅凭前缀字节判断「像不像文本」（用于无扩展名文件兜底）。
+/// 仅凭前缀字节判断「像不像文本」（用于未知扩展名文件兜底）。
 ///
 /// `truncated` 表示前缀是从更长文件中截取的——此时末尾可能是被切断的多字节
 /// 字符，UTF-8 / GBK 校验要允许这种截断，不能把正常长文本误判成二进制。
@@ -1200,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn sniffs_extensionless_text_by_content() {
+    fn sniffs_unknown_extension_text_by_content() {
         assert!(looks_like_text(b"hello\nworld\n", false));
         assert!(looks_like_text("中文内容".as_bytes(), false));
         assert!(looks_like_text(b"#!/bin/sh\necho hi\n", false));
@@ -1214,6 +1218,48 @@ mod tests {
         let mut sample = "中".repeat(3000).into_bytes();
         sample.truncate(TEXT_SNIFF_BYTES);
         assert!(looks_like_text(&sample, true));
+    }
+
+    /// 未知扩展名的文本文件（如 known_hosts.old）必须按内容识别为可编辑文本
+    #[tokio::test]
+    async fn unknown_ext_text_file_is_editable_in_listing() {
+        let dir = scratch("unknown-ext");
+        std::fs::write(
+            dir.join("known_hosts.old"),
+            b"[192.168.1.5]:8022 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("firmware.old"), [0u8, 1, 2, 3, 255, 254]).unwrap();
+
+        let page = list_dir(
+            &dir,
+            1,
+            false,
+            false,
+            ListSort::Name,
+            ListOrder::Asc,
+            None,
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+        let text = page
+            .entries
+            .iter()
+            .find(|e| e.name == "known_hosts.old")
+            .unwrap();
+        assert_eq!(text.kind, "text");
+        assert!(text.editable);
+        let bin = page
+            .entries
+            .iter()
+            .find(|e| e.name == "firmware.old")
+            .unwrap();
+        assert_eq!(bin.kind, "other");
+        assert!(!bin.editable);
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     fn plain(name: &str, is_dir: bool) -> RawEntry {

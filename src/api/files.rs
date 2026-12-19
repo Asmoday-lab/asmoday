@@ -25,9 +25,6 @@ use crate::core::fs::{self, FsError, RootSet};
 use crate::core::fs_ops;
 use crate::core::path_guard;
 
-/// 编辑器单次保存上限（8 MiB）
-const MAX_EDIT_BYTES: usize = 8 * 1024 * 1024;
-
 /// 上传 / 分块上传的**空闲**超时：连续这么久没有新数据就当客户端已放弃。
 ///
 /// 不是总时长限制——大文件慢速上传只要还在出数据就不会被打断。
@@ -702,13 +699,13 @@ pub async fn read_text(
             "The target is a directory, it cannot be opened in the editor",
         );
     }
-    if meta.len() as usize > MAX_EDIT_BYTES {
+    if meta.len() > fs::MAX_EDIT_BYTES {
         return fail_code(
             StatusCode::PAYLOAD_TOO_LARGE,
             "E_TOO_LARGE",
             format!(
                 "File exceeds the editor limit ({} MiB)",
-                MAX_EDIT_BYTES / 1024 / 1024
+                fs::MAX_EDIT_BYTES / 1024 / 1024
             ),
         );
     }
@@ -719,9 +716,9 @@ pub async fn read_text(
         .unwrap_or_default();
     let ext = fs::extension_of_name(&name);
     let (kind, editable) = fs::classify_name(&name, &ext, false);
-    // 无扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
-    let text_like = (kind == "text" && editable)
-        || (kind == "other" && ext.is_empty() && fs::sniff_text_file(&path).await);
+    // 未知扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
+    let text_like =
+        (kind == "text" && editable) || (kind == "other" && fs::sniff_text_file(&path).await);
     if !text_like {
         return fail_code(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -770,12 +767,12 @@ pub async fn write_text(
     Query(query): Query<SaveQuery>,
     body: Bytes,
 ) -> Response {
-    if body.len() > MAX_EDIT_BYTES {
+    if body.len() as u64 > fs::MAX_EDIT_BYTES {
         return fail(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!(
                 "File exceeds the editor limit ({} MiB)",
-                MAX_EDIT_BYTES / 1024 / 1024
+                fs::MAX_EDIT_BYTES / 1024 / 1024
             ),
         );
     }
@@ -812,9 +809,9 @@ pub async fn write_text(
         .unwrap_or_default();
     let ext = fs::extension_of_name(&name);
     let (kind, editable) = fs::classify_name(&name, &ext, false);
-    // 无扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
-    let text_like = (kind == "text" && editable)
-        || (kind == "other" && ext.is_empty() && fs::sniff_text_file(&path).await);
+    // 未知扩展名文件按内容兜底：前缀像文本就允许读写（与列表分类同一口径）
+    let text_like =
+        (kind == "text" && editable) || (kind == "other" && fs::sniff_text_file(&path).await);
     if !text_like {
         // 与读接口同一个码：前端只需一条 i18n 文案
         return fail_code(
@@ -1219,7 +1216,11 @@ pub async fn search(
     for hit in &page.hits {
         let ext = fs::extension_of_name(&hit.name);
         let (mut kind, mut editable) = fs::classify_name(&hit.name, &ext, hit.is_dir);
-        if kind == "other" && ext.is_empty() && !hit.is_dir && fs::sniff_text_file(&hit.abs).await {
+        if kind == "other"
+            && !hit.is_dir
+            && hit.size <= fs::MAX_EDIT_BYTES
+            && fs::sniff_text_file(&hit.abs).await
+        {
             kind = "text";
             editable = true;
         }
