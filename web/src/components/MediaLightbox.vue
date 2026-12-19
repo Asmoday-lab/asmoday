@@ -28,7 +28,7 @@ import { openShare } from '../stores/share'
 import { useScrollLock } from '../composables/useScrollLock'
 import { useBackClose } from '../composables/useBackClose'
 import { useImageZoom } from '../composables/useImageZoom'
-import { bindVolume } from '../lib/volume'
+import { bindVolume, volume } from '../lib/volume'
 import {
   closeLightbox,
   currentLightboxItem,
@@ -328,25 +328,31 @@ const infoRows = computed(() => {
 
 /** 长按翻页的最小间隔：约 9 张/秒，够快又不会让解码排队到卡顿 */
 const PAGE_REPEAT_MS = 110
-let lastPageAt = 0
+/** 按住上下键连发调音量的间隔：比翻页稍快，约 16 格/秒 */
+const VOLUME_REPEAT_MS = 60
+/** 方向键调音量的步长：与音乐条滚轮一致，每格 5% */
+const VOLUME_STEP = 0.05
+let lastRepeatAt = 0
 
 function onKey(event: KeyboardEvent) {
   if (!isOpen.value) return
   noteActivity()
+  const isVideo = item.value?.kind === 'video'
+  const paging = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+  const volumeKey = isVideo && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
 
   // 长按（键盘 auto-repeat）分两类处理：
   // - 离散动作（Esc / 空格 / k / 0 / ± ）只认首次按下：按住空格会在播放与暂停
   //   之间狂闪，按住 + 会一路顶到上限，放开时停在哪一档完全随机；
-  // - 翻页允许连发（长按连续翻是合理诉求），但要节流：原速约 30ms 一次，
-  //   一次长按能翻过几十张，解码根本跟不上，观感就是一串跳帧。
-  const paging = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+  // - 翻页与调音量允许连发（长按连续翻页 / 连续加减音量是合理诉求），但要节流：
+  //   翻页原速约 30ms 一次，一次长按能翻过几十张，解码根本跟不上，观感就是一串跳帧。
   if (event.repeat) {
-    if (!paging) return
+    if (!paging && !volumeKey) return
     const now = Date.now()
-    if (now - lastPageAt < PAGE_REPEAT_MS) return
-    lastPageAt = now
-  } else if (paging) {
-    lastPageAt = Date.now()
+    if (now - lastRepeatAt < (paging ? PAGE_REPEAT_MS : VOLUME_REPEAT_MS)) return
+    lastRepeatAt = now
+  } else if (paging || volumeKey) {
+    lastRepeatAt = Date.now()
   }
 
   if (event.key === 'Escape') {
@@ -361,7 +367,17 @@ function onKey(event: KeyboardEvent) {
     closeLightbox()
     return
   }
-  const isVideo = item.value?.kind === 'video'
+  if (volumeKey) {
+    // 焦点在播放器皮肤内时 Video.js 自带热键已经调过（并 preventDefault），
+    // 这里只兜底「焦点不在播放器里」的情况，避免同一次按键调两格
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    const delta = event.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP
+    // 按 1% 取整，避免浮点误差写进 localStorage
+    const next = Math.round((volume.sliderValue + delta) * 100) / 100
+    volume.set(next)
+    return
+  }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     const back = event.key === 'ArrowLeft'
     // v4.9.67：←/→ 对图片与视频都是「上/下一项」，屏幕上的左右箭头也是这个语义。
