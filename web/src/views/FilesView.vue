@@ -2163,47 +2163,19 @@ function isFolderEntry(entry: EntryInfo): boolean {
   return entry.is_dir || linkToDir(entry)
 }
 
+/**
+ * 文件管理列表统一使用简约线条图标：
+ * - 文件夹 / 指向目录的软链接 → folder（软链接另叠箭头角标）
+ * - 其余文件一律 → file；不再按类型换成 gallery / video / audio / archive / fileText，
+ *   缩略图只给真正能出图的图片/视频，避免同目录里图标五花八门
+ */
 function iconFor(entry: EntryInfo) {
-  // 软链接三态：断链 → link 图标（置灰）；指向目录 → 文件夹（叠箭头角标）；
-  // 指向文件 → 按目标类型渲染，同样叠箭头角标
-  if (entry.is_symlink) {
-    if (entry.target_is_dir == null) return 'link'
-    if (entry.target_is_dir) return 'folder'
-  }
-  if (entry.is_dir) return 'folder'
-  switch (entry.kind) {
-    case 'image':
-      return 'gallery'
-    case 'video':
-      return 'video'
-    case 'audio':
-      return 'audio'
-    case 'archive':
-      return 'archive'
-    case 'text':
-      return 'fileText'
-    default:
-      return 'file'
-  }
+  return isFolderEntry(entry) ? 'folder' : 'file'
 }
 
-function toneFor(entry: EntryInfo) {
-  if (linkBroken(entry)) return 'text-muted'
-  if (entry.is_dir || linkToDir(entry)) return 'fg-warn'
-  switch (entry.kind) {
-    case 'image':
-      return 'fg-info'
-    case 'video':
-      return 'fg-video'
-    case 'audio':
-      return 'fg-ok'
-    case 'archive':
-      return 'fg-archive'
-    case 'text':
-      return 'fg-text'
-    default:
-      return 'text-muted'
-  }
+/** 统一单色线条：不再按类型上黄/蓝/紫/绿/橙/靛，保持界面安静一致 */
+function toneFor(_entry: EntryInfo) {
+  return 'text-muted'
 }
 
 /** 悬停标题：软链接展示目标路径与断链状态（设计文档 3.2.7） */
