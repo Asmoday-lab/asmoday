@@ -7,12 +7,9 @@
  * 语言包本身也在切换语言时才 import()。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Compartment, EditorState, RangeSetBuilder, type Extension } from '@codemirror/state'
+import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import {
-  Decoration,
   EditorView,
-  ViewPlugin,
-  WidgetType,
   drawSelection,
   dropCursor,
   highlightActiveLine,
@@ -21,8 +18,6 @@ import {
   keymap,
   lineNumbers,
   rectangularSelection,
-  type DecorationSet,
-  type ViewUpdate,
 } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
@@ -48,8 +43,6 @@ const props = defineProps<{
   content: string
   language: LanguageKey
   dark: boolean
-  /** 只读挂载点：禁止编辑，快捷键保存仍由外层拦截 */
-  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -68,76 +61,6 @@ const wrapSlot = new Compartment()
 const lineNumbersSlot = new Compartment()
 const activeLineSlot = new Compartment()
 const tabSlot = new Compartment()
-const readOnlySlot = new Compartment()
-
-function readOnlyExtension(): Extension {
-  return props.readonly
-    ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
-    : []
-}
-
-/**
- * 有损文本里的原始字节占位：后端把无法解码的字节映射成 U+F0000 + byte
- * （见 src/core/text_codec.rs），这里在编辑器里渲染成 `\xNN` 小标签，
- * 文档里仍是那一个占位字符 —— 保存时后端原样还原成字节。
- */
-const LOSSY_BYTE_BASE = 0xf0000
-const LOSSY_BYTE_MAX = LOSSY_BYTE_BASE + 0xff
-
-class LossyByteWidget extends WidgetType {
-  readonly byte: number
-
-  constructor(byte: number) {
-    super()
-    this.byte = byte
-  }
-
-  eq(other: WidgetType): boolean {
-    return other instanceof LossyByteWidget && other.byte === this.byte
-  }
-
-  toDOM(): HTMLElement {
-    const span = document.createElement('span')
-    span.className = 'cm-lossy-byte'
-    span.textContent = `\\x${this.byte.toString(16).padStart(2, '0')}`
-    return span
-  }
-}
-
-function lossyByteDecorations(view: EditorView): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>()
-  for (const { from, to } of view.visibleRanges) {
-    const text = view.state.doc.sliceString(from, to)
-    let pos = from
-    for (const ch of text) {
-      const code = ch.codePointAt(0)!
-      if (code >= LOSSY_BYTE_BASE && code <= LOSSY_BYTE_MAX) {
-        builder.add(
-          pos,
-          pos + ch.length,
-          Decoration.replace({ widget: new LossyByteWidget(code - LOSSY_BYTE_BASE) }),
-        )
-      }
-      pos += ch.length
-    }
-  }
-  return builder.finish()
-}
-
-const lossyBytePlugin = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-    constructor(view: EditorView) {
-      this.decorations = lossyByteDecorations(view)
-    }
-    update(update: ViewUpdate) {
-      if (update.docChanged || update.viewportChanged) {
-        this.decorations = lossyByteDecorations(update.view)
-      }
-    }
-  },
-  { decorations: (plugin) => plugin.decorations },
-)
 
 /**
  * CSV / TSV 没有官方语法包：给一个极简 tokenizer 就够用（引号串 + 单元格）。
@@ -298,7 +221,6 @@ function fontTheme(): Extension {
 function baseExtensions(): Extension[] {
   return [
     highlightSpecialChars(),
-    lossyBytePlugin,
     history(),
     drawSelection(),
     dropCursor(),
@@ -331,17 +253,6 @@ function baseExtensions(): Extension[] {
       // 字号见 fontTheme()：源码模式 14px 起步（13px 在 1080p 上偏小，用户反馈看不清）
       '.cm-scroller': { fontFamily: 'var(--font-app-mono)', lineHeight: '1.7' },
       '.cm-content': { padding: '14px 0' },
-      // 无法解码的原始字节占位（\xNN）：醒目的琥珀色小标签，提醒这里不是普通文本
-      '.cm-lossy-byte': {
-        padding: '0 3px',
-        margin: '0 1px',
-        borderRadius: '3px',
-        backgroundColor: 'rgba(245, 158, 11, 0.18)',
-        color: 'var(--tone-warn)',
-        fontFamily: 'var(--font-app-mono)',
-        fontSize: '0.85em',
-        whiteSpace: 'nowrap',
-      },
       // 查找/替换面板（search top）：跟随站点主题，深色下不出现白底输入框
       '.cm-panels': { backgroundColor: 'var(--bg-panel)', color: 'var(--text-main)' },
       '.cm-panel.cm-search': {
@@ -386,7 +297,6 @@ async function mountEditor() {
         lineNumbersSlot.of(lineNumbersExtension()),
         activeLineSlot.of(activeLineExtension()),
         tabSlot.of(tabExtension()),
-        readOnlySlot.of(readOnlyExtension()),
       ],
     }),
   })
@@ -420,14 +330,6 @@ watch(
     if (!view) return
     const extension = await resolveLanguage(next)
     view.dispatch({ effects: languageSlot.reconfigure(extension) })
-  },
-)
-
-// 只读锁定（只读挂载点）：只重配只读段，不重建编辑器
-watch(
-  () => props.readonly,
-  (on) => {
-    view?.dispatch({ effects: readOnlySlot.reconfigure(on ? readOnlyExtension() : []) })
   },
 )
 

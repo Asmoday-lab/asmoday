@@ -158,11 +158,6 @@ export interface EditorFile {
   has_bom: boolean
   /** 原文同时存在 LF 与 CRLF（保存后统一成 eol_type） */
   mixed_eol: boolean
-  /**
-   * 文件含无法按 UTF-8 / GBK 严格解码的字节：这些字节以私用区占位字符传输
-   * （编辑器显示为 `\xNN`），仍可正常编辑保存，未改动的字节会原样保留。
-   */
-  lossy: boolean
   size: number
   readonly: boolean
 }
@@ -309,8 +304,7 @@ export const filesApi = {
 
   /**
    * 编辑器加载：带编码 / 换行符 / BOM 元信息（设计文档 3.2.2.1）。
-   * 严格解不出干净文本时按 UTF-8 有损打开（无法解码的字节以占位字符保留，
-   * 仍可编辑保存）；含 NUL 的二进制文件仍直接报错（E_ENCODING）。
+   * 后端解不出干净文本时直接报错（E_ENCODING），绝不返回乱码。
    */
   readEditorFile: (path: string) => getJson<EditorFile>(`/api/files/text?path=${encodePath(path)}`),
 

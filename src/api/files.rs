@@ -732,11 +732,8 @@ pub async fn read_text(
         Err(e) => return fs_error(fs::map_io_error(&e, "读取文件失败")),
     };
 
-    // 解不出干净文本时仍可打开：非二进制文件按 UTF-8 有损解码，无法解码的原始
-    // 字节各映射成一个私用区占位字符（前端显示为 `\xNN`），可读也可保存 ——
-    // 保存时经 encode_lossy 原样还原成字节，未改动的坏字节不会被冲掉。
-    // 含 NUL 的二进制仍在 decode_preview 里报 E_ENCODING。
-    let decoded = match crate::core::text_codec::decode_preview(&raw) {
+    // 解不出干净文本就报错，绝不把替换字符（�）喂给编辑器让用户「保存」回磁盘
+    let decoded = match crate::core::text_codec::decode(&raw) {
         Ok(decoded) => decoded,
         Err(err) => {
             return fail_code(
@@ -757,7 +754,6 @@ pub async fn read_text(
         "eol_label": decoded.eol.label(),
         "has_bom": decoded.has_bom,
         "mixed_eol": decoded.mixed_eol,
-        "lossy": decoded.lossy,
         "size": raw.len(),
         "readonly": mount.info.readonly,
     }))
@@ -836,22 +832,8 @@ pub async fn write_text(
         }
     };
 
-    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM。
-    // 现有文件含无法解码的字节（有损编辑）时沿用 UTF-8 并按占位字符还原写回，
-    // 未改动的原始字节保持原样；解不出来（NUL 二进制）按新文件处理（分类已拦截）。
-    let existing_bytes = tokio::fs::read(&path).await.ok();
-    let existing_decoded = existing_bytes
-        .as_deref()
-        .and_then(|raw| crate::core::text_codec::decode_preview(raw).ok());
-    let existing_lossy = existing_decoded.as_ref().is_some_and(|d| d.lossy);
-    let existing = match &existing_decoded {
-        Some(decoded) => (decoded.encoding, decoded.eol, decoded.has_bom),
-        None => (
-            crate::core::text_codec::TextEncoding::Utf8,
-            crate::core::text_codec::Eol::Lf,
-            false,
-        ),
-    };
+    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM
+    let existing = read_style_snapshot(&path).await;
     let encoding = match query.encoding.as_deref() {
         Some(raw) => match crate::core::text_codec::TextEncoding::parse(raw) {
             Some(encoding) => encoding,
@@ -890,29 +872,15 @@ pub async fn write_text(
         None => existing.2,
     };
 
-    // 有损文件只能按 UTF-8 写回：占位字符对应的是原始字节，转成 GBK 等编码
-    // 只会把占位符编成问号/丢字，等于再次破坏文件。
-    if existing_lossy && encoding != crate::core::text_codec::TextEncoding::Utf8 {
-        return fail_code(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "E_ENCODING",
-            "文件包含无法解码的字节，只能按 UTF-8 保存",
-        );
-    }
-    // 编码不可逆（例如 GBK 文件里出现 emoji）：拒绝写盘，宁可报错也不落一坨乱码；
-    // 有损文件走 encode_lossy 把占位字符还原回原始字节。
-    let encoded = if existing_lossy {
-        crate::core::text_codec::encode_lossy(text, eol, bom)
-    } else {
-        match crate::core::text_codec::encode(text, encoding, eol, bom) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                return fail_code(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "E_ENCODING",
-                    err.message(),
-                );
-            }
+    // 编码不可逆（例如 GBK 文件里出现 emoji）：拒绝写盘，宁可报错也不落一坨乱码
+    let encoded = match crate::core::text_codec::encode(text, encoding, eol, bom) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            return fail_code(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "E_ENCODING",
+                err.message(),
+            );
         }
     };
 
@@ -966,12 +934,28 @@ pub async fn write_text(
         "encoding_label": encoding.label(),
         "eol_type": eol.as_str(),
         "has_bom": bom && encoding != crate::core::text_codec::TextEncoding::Gbk,
-        "lossy": existing_lossy,
     }))
     .into_response()
 }
 
 /// 现有文件的（编码, 换行, BOM）；读不出来或解不出来时退回 UTF-8 / LF / 无 BOM。
+async fn read_style_snapshot(
+    path: &std::path::Path,
+) -> (
+    crate::core::text_codec::TextEncoding,
+    crate::core::text_codec::Eol,
+    bool,
+) {
+    use crate::core::text_codec::{Eol, TextEncoding};
+    match tokio::fs::read(path).await {
+        Ok(bytes) => match crate::core::text_codec::decode(&bytes) {
+            Ok(decoded) => (decoded.encoding, decoded.eol, decoded.has_bom),
+            Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
+        },
+        Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
+    }
+}
+
 /// 配置快照（属性页探测视频分辨率时需要 `media.ffmpeg_path`）。
 pub async fn config_snapshot(state: &AppState) -> Config {
     state.config.read().await.clone()

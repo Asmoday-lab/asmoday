@@ -77,7 +77,6 @@
     "confirmCloseHint": "Save this edit, or throw it away.",
     "saveClose": "Save changes",
     "discard": "Discard",
-    "lossyNotice": "This file contains bytes that cannot be decoded as UTF-8; they are shown as \\xNN markers. You can edit and save it — untouched original bytes are written back as-is.",
     "fontSmaller": "Decrease font size",
     "fontLarger": "Increase font size",
     "fontReset": "Reset font size",
@@ -88,8 +87,7 @@
       "toUtf8": "Convert to UTF-8",
       "bomHint": "File has a UTF-8 BOM; it will be preserved on save",
       "mixed": "Mixed line endings in source; will be normalized to {eol}",
-      "readonly": "Read-only mount",
-      "lossy": "Undecodable bytes preserved"
+      "readonly": "Read-only mount"
     },
     "menu": {
       "toggle": "Editor settings",
