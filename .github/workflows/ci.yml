@@ -144,14 +144,14 @@ jobs:
           SUBJECT="$(git log -1 --pretty=%s)"
           DATE="$(date -u +%Y-%m-%d)"
           BODY=$(cat <<EOF
-          预览版（滚动更新，固定置顶）：\`main\` 分支最新提交 \`${SHORT}\`。
+          预览版（滚动更新）：\`main\` 分支最新提交 \`${SHORT}\`。
 
           - 版本号：\`${VERSION}\`（取自 Cargo.toml）
           - 提交：${SUBJECT}
           - 构建时间：${DATE}（UTC）
 
-          正式版本（带 \`v*\` tag）作为快照保留在下方。预览包未经完整发版验证，只建议
-          尝鲜与验证修复，不建议作为长期部署。
+          本 Release 带 \`Pre-release\` 标记、不占用 \`Latest\`（\`Latest\` 归带 \`v*\` tag
+          的正式版本）。预览包未经完整发版验证，只建议尝鲜与验证修复，不建议作为长期部署。
           EOF
           )
           printf '%s' "$BODY" > preview_body.md
@@ -161,4 +161,4 @@ jobs:
             --target "$SHA" \
             --title "预览版 ${VERSION}（${DATE}）" \
             --notes-file preview_body.md \
-            --latest
+            --prerelease
