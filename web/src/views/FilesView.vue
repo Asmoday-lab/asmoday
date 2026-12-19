@@ -2163,7 +2163,7 @@ function isFolderEntry(entry: EntryInfo): boolean {
   return entry.is_dir || linkToDir(entry)
 }
 
-/** FileBrowser 风格：按扩展名 / 类型区分图标，文件夹用实心彩色图标 */
+/** FileBrowser 参考：按扩展名 / 类型区分图标，文件夹用实心图标并跟随项目主色 accent */
 const FONT_EXTS = new Set(['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot'])
 const SHELL_EXTS = new Set(['sh', 'bash', 'zsh', 'fish', 'ksh', 'csh', 'bat', 'cmd', 'ps1'])
 const CODE_EXTS = new Set([
@@ -2208,10 +2208,10 @@ function iconFor(entry: EntryInfo): IconName {
   }
 }
 
-/** 文件夹走实心蓝色（FileBrowser 参考稿），文件图标保持中性色；断链整体降透明度 */
+/** 文件夹走实心主色（accent），文件图标保持中性色；断链整体降透明度 */
 function toneFor(entry: EntryInfo) {
   if (linkBroken(entry)) return 'text-muted'
-  if (isFolderEntry(entry)) return 'fg-folder'
+  if (isFolderEntry(entry)) return 'text-accent'
   return 'text-muted'
 }
 
