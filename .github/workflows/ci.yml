@@ -126,6 +126,9 @@ jobs:
           ls -la final_release/
 
       # 滚动更新：删掉旧 preview release 连同旧 tag，再以当前 commit 重建。
+      # 预览版固定置顶（GitHub `Latest`）：GitHub 不允许把 prerelease 设为 latest，
+      # 所以不能再带 --prerelease；正式 tag 发版在 release.yml 里用 make_latest:false
+      # 让位，保证「预览版始终在最上面」。标题用 Cargo.toml 的版本号，commit 放正文。
       - name: Refresh rolling preview release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -133,16 +136,21 @@ jobs:
         run: |
           set -euo pipefail
           SHORT="${SHA::7}"
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [ -z "$VERSION" ]; then
+            echo "Error: 无法从 Cargo.toml 读取版本号"
+            exit 1
+          fi
           SUBJECT="$(git log -1 --pretty=%s)"
           DATE="$(date -u +%Y-%m-%d)"
           BODY=$(cat <<EOF
-          预览版（滚动更新，非正式发布）：\`main\` 分支最新提交 \`${SHORT}\`。
+          预览版（滚动更新，固定置顶）：\`main\` 分支最新提交 \`${SHORT}\`。
 
+          - 版本号：\`${VERSION}\`（取自 Cargo.toml）
           - 提交：${SUBJECT}
           - 构建时间：${DATE}（UTC）
-          - 版本号取自 Cargo.toml（预览期间不随发版规则推进）
 
-          正式版本请看带 \`v*\` tag 的 Release。预览包未经完整发版验证，只建议
+          正式版本（带 \`v*\` tag）作为快照保留在下方。预览包未经完整发版验证，只建议
           尝鲜与验证修复，不建议作为长期部署。
           EOF
           )
@@ -151,6 +159,6 @@ jobs:
           gh release delete preview --cleanup-tag -y 2>/dev/null || true
           gh release create preview final_release/* \
             --target "$SHA" \
-            --title "预览版 ${SHORT}（${DATE}）" \
+            --title "预览版 ${VERSION}（${DATE}）" \
             --notes-file preview_body.md \
-            --prerelease
+            --latest

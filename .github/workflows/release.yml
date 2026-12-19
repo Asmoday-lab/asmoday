@@ -98,7 +98,9 @@ jobs:
           body_path: release_body.md
           generate_release_notes: true
           overwrite_files: true
-          # tag 发版一律是正式 Release；预发布标记只属于滚动更新的 preview
-          # （历史教训：曾用 contains(ref_name,'-') 判断，而 tag 本身就含
-          #  连字符，导致 v2026.12.03-beta.4 被误标成 prerelease）
+          # tag 发版一律是正式 Release（prerelease:false）；但「置顶 / Latest」归滚动
+          # preview：make_latest:false 保证正式发版只作为快照出现在下方，不会把预览版
+          # 挤下去。历史教训：曾用 contains(ref_name,'-') 判断 prerelease，而 tag 本身
+          # 就含连字符，导致 v2026.12.03-beta.4 被误标成 prerelease。
           prerelease: false
+          make_latest: false
