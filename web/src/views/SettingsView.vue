@@ -13,6 +13,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../components/AppIcon.vue'
+import EditorMenu from '../components/EditorMenu.vue'
 import IconPicker from '../components/IconPicker.vue'
 import PasswordInput from '../components/PasswordInput.vue'
 import type { IconName } from '../components/icons'
@@ -1861,6 +1862,9 @@ onBeforeUnmount(() => {
           {{ t('settings.advanced.loadingRaw') }}
         </div>
         <div v-else class="flex h-[min(72vh,760px)] min-h-[420px] flex-col">
+          <div class="flex h-9 shrink-0 items-center justify-end border-b border-line bg-panel px-2">
+            <EditorMenu />
+          </div>
           <CodeEditor
             :content="rawText"
             language="toml"

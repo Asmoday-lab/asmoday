@@ -22,6 +22,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import type { IconName } from '../components/icons'
 import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
+import EditorMenu from '../components/EditorMenu.vue'
 import FileOpsDialogs, { type FileOpDone } from '../components/FileOpsDialogs.vue'
 import FilePreviewPane from '../components/FilePreviewPane.vue'
 import VirtualGrid from '../components/VirtualGrid.vue'
@@ -48,6 +49,12 @@ import { formatSize, formatTime } from '../lib/format'
 import { playerClearance } from '../lib/player-layout'
 import { currentTrack, player } from '../stores/player'
 import { useTheme } from '../composables/useTheme'
+import {
+  EDITOR_FONT_MAX,
+  EDITOR_FONT_MIN,
+  editorPrefs,
+  stepEditorFont,
+} from '../composables/useEditorPrefs'
 import { useScrollLock } from '../composables/useScrollLock'
 import { useBackClose } from '../composables/useBackClose'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
@@ -1265,41 +1272,10 @@ const toast = ref('')
 const editorShell = ref<HTMLElement | null>(null)
 
 /**
- * 正文字号（px）：编辑器是整屏的，字号是用户自己的抬头习惯，存本地。
- * 桌面 14 起步，窄屏 13（手机上 14 一行放不下多少字符）。
- */
-const FONT_MIN = 11
-const FONT_MAX = 20
-const FONT_KEY = 'asmoday.editor.fontSize'
-const fontSize = ref(readFontSize())
-
-function readFontSize(): number {
-  const fallback = typeof window !== 'undefined' && window.innerWidth < 640 ? 13 : 14
-  try {
-    const raw = Number(localStorage.getItem(FONT_KEY))
-    if (Number.isFinite(raw) && raw >= FONT_MIN && raw <= FONT_MAX) return raw
-  } catch {
-    /* 隐私模式下 localStorage 可能不可用，用默认值即可 */
-  }
-  return fallback
-}
-
-/**
  * 软键盘遮挡高度。整屏编辑器在手机上会被键盘盖掉底栏和光标附近的行：
  * 把遮挡高度补成根容器的 padding-bottom，整块内容顶到键盘上方（收起自动归零）。
  */
 const editorKbInset = useKeyboardInset(editorShell)
-
-function stepFont(delta: number) {
-  const next = Math.min(FONT_MAX, Math.max(FONT_MIN, fontSize.value + delta))
-  if (next === fontSize.value) return
-  fontSize.value = next
-  try {
-    localStorage.setItem(FONT_KEY, String(next))
-  } catch {
-    /* 存不下就算了，本次会话仍然生效 */
-  }
-}
 
 /**
  * 未保存修改的关闭确认（取消 / 保存更改 / 放弃）。
@@ -2657,9 +2633,9 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="grid size-7 place-items-center text-muted transition-colors hover:text-ink disabled:opacity-30 disabled:hover:text-muted"
-              :disabled="fontSize <= FONT_MIN"
+              :disabled="editorPrefs.fontSize <= EDITOR_FONT_MIN"
               :title="t('files.editor.fontSmaller')"
-              @click="stepFont(-1)"
+              @click="stepEditorFont(-1)"
             >
               <AppIcon name="minus" :size="12" />
             </button>
@@ -2667,16 +2643,16 @@ onBeforeUnmount(() => {
               type="button"
               class="h-7 w-12 border-x border-line text-center font-mono text-[11px] text-muted transition-colors hover:bg-panel hover:text-ink"
               :title="t('files.editor.fontReset')"
-              @click="stepFont(14 - fontSize)"
+              @click="stepEditorFont(14 - editorPrefs.fontSize)"
             >
-              {{ fontSize }}px
+              {{ editorPrefs.fontSize }}px
             </button>
             <button
               type="button"
               class="grid size-7 place-items-center text-muted transition-colors hover:text-ink disabled:opacity-30 disabled:hover:text-muted"
-              :disabled="fontSize >= FONT_MAX"
+              :disabled="editorPrefs.fontSize >= EDITOR_FONT_MAX"
               :title="t('files.editor.fontLarger')"
-              @click="stepFont(1)"
+              @click="stepEditorFont(1)"
             >
               <AppIcon name="plus" :size="12" />
             </button>
@@ -2692,6 +2668,8 @@ onBeforeUnmount(() => {
               {{ option.key === 'plain' ? t('files.language.plain') : option.label }}
             </option>
           </select>
+
+          <EditorMenu />
 
           <button
             type="button"
@@ -2753,7 +2731,6 @@ onBeforeUnmount(() => {
             :content="editor.content"
             :language="editor.language"
             :dark="isDark"
-            :font-size="fontSize"
             @change="onEditorChange"
             @save="saveEditor"
           />

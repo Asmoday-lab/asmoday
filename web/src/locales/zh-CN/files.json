@@ -84,6 +84,16 @@
       "bomHint": "文件带 UTF-8 BOM，保存时会原样保留",
       "mixed": "原文换行符混用，保存后统一为 {eol}",
       "readonly": "只读挂载点"
+    },
+    "menu": {
+      "toggle": "编辑器设置",
+      "title": "编辑器设置",
+      "wrap": "自动换行",
+      "lineNumbers": "显示行号",
+      "activeLine": "高亮当前行",
+      "tabSize": "Tab 宽度",
+      "fontSize": "字号",
+      "shortcuts": "Ctrl+F 查找 · Ctrl+H 替换 · Ctrl+G 跳转行"
     }
   },
   "menu": {

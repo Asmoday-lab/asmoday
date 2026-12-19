@@ -25,18 +25,24 @@ import {
   bracketMatching,
   defaultHighlightStyle,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
   type StreamParser,
 } from '@codemirror/language'
+import {
+  gotoLine,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from '@codemirror/search'
 import { oneDark } from '@codemirror/theme-one-dark'
 import type { LanguageKey } from '../api/languages'
+import { editorPrefs } from '../composables/useEditorPrefs'
 
 const props = defineProps<{
   content: string
   language: LanguageKey
   dark: boolean
-  /** 正文字号（px）。整屏编辑器让用户自己调，小屏默认 13、桌面默认 14 */
-  fontSize?: number
 }>()
 
 const emit = defineEmits<{
@@ -51,6 +57,10 @@ let syncing = false
 const languageSlot = new Compartment()
 const themeSlot = new Compartment()
 const fontSlot = new Compartment()
+const wrapSlot = new Compartment()
+const lineNumbersSlot = new Compartment()
+const activeLineSlot = new Compartment()
+const tabSlot = new Compartment()
 
 /**
  * CSV / TSV 没有官方语法包：给一个极简 tokenizer 就够用（引号串 + 单元格）。
@@ -172,8 +182,28 @@ async function resolveLanguage(key: LanguageKey): Promise<Extension> {
 }
 
 function currentFontSize(): number {
-  const size = props.fontSize ?? 14
-  return Number.isFinite(size) ? Math.min(24, Math.max(10, Math.round(size))) : 14
+  const size = editorPrefs.fontSize
+  return Number.isFinite(size) ? Math.min(20, Math.max(11, Math.round(size))) : 14
+}
+
+/** 这些偏好各自成段：改设置时只重配对应 Compartment，撤销栈、光标、滚动位置都保住 */
+function wrapExtension(): Extension {
+  return editorPrefs.wrap ? EditorView.lineWrapping : []
+}
+
+function lineNumbersExtension(): Extension {
+  return editorPrefs.lineNumbers ? lineNumbers() : []
+}
+
+function activeLineExtension(): Extension {
+  return editorPrefs.highlightActiveLine
+    ? [highlightActiveLine(), highlightActiveLineGutter()]
+    : []
+}
+
+function tabExtension(): Extension {
+  const size = editorPrefs.tabSize
+  return [EditorState.tabSize.of(size), indentUnit.of(' '.repeat(size))]
 }
 
 /**
@@ -190,8 +220,6 @@ function fontTheme(): Extension {
 
 function baseExtensions(): Extension[] {
   return [
-    lineNumbers(),
-    highlightActiveLineGutter(),
     highlightSpecialChars(),
     history(),
     drawSelection(),
@@ -199,8 +227,8 @@ function baseExtensions(): Extension[] {
     indentOnInput(),
     bracketMatching(),
     rectangularSelection(),
-    highlightActiveLine(),
     syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+    search({ top: true }),
     keymap.of([
       {
         key: 'Mod-s',
@@ -210,8 +238,11 @@ function baseExtensions(): Extension[] {
           return true
         },
       },
+      { key: 'Mod-g', preventDefault: true, run: gotoLine },
+      { key: 'Mod-h', preventDefault: true, run: openSearchPanel },
       ...defaultKeymap,
       ...historyKeymap,
+      ...searchKeymap,
       indentWithTab,
     ]),
     EditorView.updateListener.of((update) => {
@@ -222,6 +253,29 @@ function baseExtensions(): Extension[] {
       // 字号见 fontTheme()：源码模式 14px 起步（13px 在 1080p 上偏小，用户反馈看不清）
       '.cm-scroller': { fontFamily: 'var(--font-app-mono)', lineHeight: '1.7' },
       '.cm-content': { padding: '14px 0' },
+      // 查找/替换面板（search top）：跟随站点主题，深色下不出现白底输入框
+      '.cm-panels': { backgroundColor: 'var(--bg-panel)', color: 'var(--text-main)' },
+      '.cm-panel.cm-search': {
+        padding: '6px 8px',
+        fontFamily: 'var(--font-app-sans)',
+        fontSize: '12px',
+      },
+      '.cm-panel.cm-search label': { color: 'var(--text-muted)', fontSize: '11px' },
+      '.cm-textfield': {
+        backgroundColor: 'var(--bg-elevated)',
+        color: 'var(--text-main)',
+        border: '1px solid var(--border-color)',
+        borderRadius: '6px',
+        padding: '3px 6px',
+      },
+      '.cm-button': {
+        backgroundImage: 'none',
+        backgroundColor: 'var(--bg-elevated)',
+        color: 'var(--text-main)',
+        border: '1px solid var(--border-color)',
+        borderRadius: '6px',
+        padding: '3px 8px',
+      },
     }),
   ]
 }
@@ -239,6 +293,10 @@ async function mountEditor() {
         languageSlot.of(language),
         themeSlot.of(props.dark ? oneDark : []),
         fontSlot.of(fontTheme()),
+        wrapSlot.of(wrapExtension()),
+        lineNumbersSlot.of(lineNumbersExtension()),
+        activeLineSlot.of(activeLineExtension()),
+        tabSlot.of(tabExtension()),
       ],
     }),
   })
@@ -283,9 +341,45 @@ watch(
   },
 )
 
-// 顶栏改字号：只重配字号段，不重建实例
+// 编辑器偏好：只重配对应 Compartment，不重建实例
 watch(
-  () => props.fontSize,
+  () => editorPrefs.wrap,
+  (on) => {
+    view?.dispatch({
+      effects: wrapSlot.reconfigure(on ? EditorView.lineWrapping : []),
+    })
+  },
+)
+
+watch(
+  () => editorPrefs.lineNumbers,
+  (on) => {
+    view?.dispatch({
+      effects: lineNumbersSlot.reconfigure(on ? lineNumbers() : []),
+    })
+  },
+)
+
+watch(
+  () => editorPrefs.highlightActiveLine,
+  (on) => {
+    view?.dispatch({
+      effects: activeLineSlot.reconfigure(
+        on ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
+      ),
+    })
+  },
+)
+
+watch(
+  () => editorPrefs.tabSize,
+  () => {
+    view?.dispatch({ effects: tabSlot.reconfigure(tabExtension()) })
+  },
+)
+
+watch(
+  () => editorPrefs.fontSize,
   () => {
     view?.dispatch({ effects: fontSlot.reconfigure(fontTheme()) })
   },

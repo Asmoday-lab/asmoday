@@ -1,0 +1,99 @@
+/**
+ * 编辑器偏好（自动换行 / 行号 / 当前行高亮 / Tab 宽度 / 字号）。
+ *
+ * 模块级单例：文件编辑页、设置页源码模式和编辑器设置菜单共用同一份状态，
+ * 改动后通过各自的 watcher 热重配 CodeMirror 的 Compartment，不重建编辑器实例。
+ * 全部存 localStorage，刷新后保持；隐私模式下写入失败不影响本次会话。
+ */
+import { reactive, watch } from 'vue'
+
+export type EditorTabSize = 2 | 4 | 8
+
+export const EDITOR_FONT_MIN = 11
+export const EDITOR_FONT_MAX = 20
+export const EDITOR_FONT_DEFAULT = 14
+export const EDITOR_TAB_SIZES: readonly EditorTabSize[] = [2, 4, 8]
+
+const PREFS_KEY = 'asmoday.editor.prefs'
+/** 沿用旧键，已有用户的字号偏好不丢 */
+const FONT_KEY = 'asmoday.editor.fontSize'
+
+export interface EditorPrefs {
+  /** 软换行：默认开启，超长单行不撑出横向滚动条（与 FileBrowser 的 wrap: true 对齐） */
+  wrap: boolean
+  lineNumbers: boolean
+  highlightActiveLine: boolean
+  tabSize: EditorTabSize
+  fontSize: number
+}
+
+function readFontSize(): number {
+  const fallback =
+    typeof window !== 'undefined' && window.innerWidth < 640
+      ? 13
+      : EDITOR_FONT_DEFAULT
+  try {
+    const raw = Number(localStorage.getItem(FONT_KEY))
+    if (Number.isFinite(raw) && raw >= EDITOR_FONT_MIN && raw <= EDITOR_FONT_MAX) {
+      return Math.round(raw)
+    }
+  } catch {
+    /* 隐私模式下 localStorage 可能不可用，用默认值即可 */
+  }
+  return fallback
+}
+
+function readPrefs(): EditorPrefs {
+  const prefs: EditorPrefs = {
+    wrap: true,
+    lineNumbers: true,
+    highlightActiveLine: true,
+    tabSize: 4,
+    fontSize: readFontSize(),
+  }
+  try {
+    const raw = localStorage.getItem(PREFS_KEY)
+    if (!raw) return prefs
+    const saved = JSON.parse(raw) as Partial<EditorPrefs>
+    if (typeof saved.wrap === 'boolean') prefs.wrap = saved.wrap
+    if (typeof saved.lineNumbers === 'boolean') prefs.lineNumbers = saved.lineNumbers
+    if (typeof saved.highlightActiveLine === 'boolean') {
+      prefs.highlightActiveLine = saved.highlightActiveLine
+    }
+    if (EDITOR_TAB_SIZES.includes(saved.tabSize as EditorTabSize)) {
+      prefs.tabSize = saved.tabSize as EditorTabSize
+    }
+  } catch {
+    /* 存储内容损坏或不可用：退回默认值 */
+  }
+  return prefs
+}
+
+export const editorPrefs = reactive<EditorPrefs>(readPrefs())
+
+watch(
+  editorPrefs,
+  (next) => {
+    try {
+      const { fontSize, ...rest } = next
+      localStorage.setItem(PREFS_KEY, JSON.stringify(rest))
+      localStorage.setItem(FONT_KEY, String(fontSize))
+    } catch {
+      /* 存不下就算了，本次会话仍然生效 */
+    }
+  },
+  { deep: true },
+)
+
+export function setEditorFontSize(next: number) {
+  if (!Number.isFinite(next)) return
+  const clamped = Math.min(
+    EDITOR_FONT_MAX,
+    Math.max(EDITOR_FONT_MIN, Math.round(next)),
+  )
+  if (clamped !== editorPrefs.fontSize) editorPrefs.fontSize = clamped
+}
+
+export function stepEditorFont(delta: number) {
+  setEditorFontSize(editorPrefs.fontSize + delta)
+}

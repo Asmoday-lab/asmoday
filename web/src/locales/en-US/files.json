@@ -84,6 +84,16 @@
       "bomHint": "File has a UTF-8 BOM; it will be preserved on save",
       "mixed": "Mixed line endings in source; will be normalized to {eol}",
       "readonly": "Read-only mount"
+    },
+    "menu": {
+      "toggle": "Editor settings",
+      "title": "Editor settings",
+      "wrap": "Soft wrap",
+      "lineNumbers": "Line numbers",
+      "activeLine": "Highlight active line",
+      "tabSize": "Tab size",
+      "fontSize": "Font size",
+      "shortcuts": "Ctrl+F find · Ctrl+H replace · Ctrl+G go to line"
     }
   },
   "menu": {
