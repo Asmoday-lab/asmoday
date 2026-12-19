@@ -932,10 +932,13 @@ onBeforeUnmount(() => {
              Tailwind 拼在同一属性里的 ring 整条覆盖掉，等于没有描边。
           3. **纹路用 SVG 正圆**，不用 `repeating-radial-gradient`：后者在 48px 上按像素格
              量化，靠边的条带相位随角度变化，圆边被啃出缺口，看着右侧比左侧宽一圈。
+          4. **水平定位用右侧固定偏移，不能 left-1/2**：胶囊收起是 64px、展开是 340px，
+             left-1/2 是相对整个胶囊居中，展开后唱片会跑到面板中间压住按钮。
+             右偏移 7px + 1px 边框 = 外缘 8px，收起时左右正好各 8px（v4.6.11）。
         -->
         <button
           type="button"
-          class="absolute left-1/2 top-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
+          class="absolute right-[7px] top-1/2 grid size-12 -translate-y-1/2 place-items-center rounded-full transition-transform duration-200 hover:scale-105 active:scale-95"
           :title="t('gallery.player.discHint')"
           @click="onDiscClick"
         >
