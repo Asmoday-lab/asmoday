@@ -3378,13 +3378,13 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- 网格 / 画廊视图（虚拟化：只渲染视口内单元格）
-             网格 = FileBrowser mosaic 同款横卡：左缩略图盒 + 右名称，固定高
+             网格 = FileBrowser mosaic 同款横卡：左缩略图盒 + 右名称/大小/时间，固定高
              画廊 = FileBrowser gallery 同款大图：图铺满整格、名称压底 -->
         <VirtualGrid
           v-else-if="viewMode === 'grid' || viewMode === 'gallery'"
           :items="viewMode === 'grid' ? gridEntries : displayEntries"
           :min-width="viewMode === 'gallery' ? 200 : 240"
-          :cell-height="viewMode === 'gallery' ? undefined : 92"
+          :cell-height="viewMode === 'gallery' ? undefined : 100"
           :ratio="1"
           :group-for="viewMode === 'grid' ? groupTitleFor : undefined"
           :class="clearance"
@@ -3464,7 +3464,7 @@ onBeforeUnmount(() => {
                     draggable="false"
                     @error="markThumbFailed(entry.path)"
                   />
-                  <AppIcon v-else :name="iconFor(entry)" :size="30" filled />
+                  <AppIcon v-else :name="iconFor(entry)" :size="40" filled />
                   <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
                   <span
                     v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3480,17 +3480,19 @@ onBeforeUnmount(() => {
                     <AppIcon name="play" :size="10" />
                   </span>
                 </span>
-                <span class="min-w-0 flex-1">
+                <span class="flex min-w-0 flex-1 flex-col justify-center self-stretch">
                   <span class="entry-name block truncate text-[13px] leading-tight text-ink">
                     {{ entry.name }}
                   </span>
-                  <!-- FileBrowser 卡片第二行：文件夹只有时间，文件是「大小 · 时间」 -->
+                  <!-- 参照 FileBrowser：文件大小单独占一行，时间固定在最下面 -->
+                  <span
+                    v-if="!isFolderEntry(entry)"
+                    class="mt-1 block truncate text-[11px] leading-tight text-muted tabular-nums"
+                  >
+                    {{ formatSize(entry.size) }}
+                  </span>
                   <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted tabular-nums">
-                    {{
-                      isFolderEntry(entry)
-                        ? formatTime(entry.modified)
-                        : `${formatSize(entry.size)} · ${formatTime(entry.modified)}`
-                    }}
+                    {{ formatTime(entry.modified) }}
                   </span>
                   <!-- 搜索结果可能来自任意子目录，标出它所在的位置 -->
                   <span
@@ -3517,7 +3519,7 @@ onBeforeUnmount(() => {
                   class="absolute inset-0 grid place-items-center"
                   :class="toneFor(entry)"
                 >
-                  <AppIcon :name="iconFor(entry)" :size="40" filled />
+                  <AppIcon :name="iconFor(entry)" :size="48" filled />
                 </span>
                 <span
                   v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
@@ -3626,7 +3628,7 @@ onBeforeUnmount(() => {
                   :alt="entry.name"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="14" filled />
+                <AppIcon v-else :name="iconFor(entry)" :size="16" filled />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"
