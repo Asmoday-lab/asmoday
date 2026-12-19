@@ -158,6 +158,11 @@ export interface EditorFile {
   has_bom: boolean
   /** 原文同时存在 LF 与 CRLF（保存后统一成 eol_type） */
   mixed_eol: boolean
+  /**
+   * 文件含无法严格解码的字节：正文按 UTF-8 有损预览（无效字节为 �）。
+   * 只能只读查看，保存接口会拒绝写回，避免替换字符覆盖原始字节。
+   */
+  lossy: boolean
   size: number
   readonly: boolean
 }
@@ -304,7 +309,8 @@ export const filesApi = {
 
   /**
    * 编辑器加载：带编码 / 换行符 / BOM 元信息（设计文档 3.2.2.1）。
-   * 后端解不出干净文本时直接报错（E_ENCODING），绝不返回乱码。
+   * 严格解不出干净文本时按 UTF-8 有损预览并返回 `lossy: true`（只读，不可保存）；
+   * 含 NUL 的二进制文件仍直接报错（E_ENCODING）。
    */
   readEditorFile: (path: string) => getJson<EditorFile>(`/api/files/text?path=${encodePath(path)}`),
 

@@ -118,6 +118,9 @@ pub struct DecodedText {
     pub has_bom: bool,
     /// 原文同时存在两种换行符（保存后会统一成 `eol`）
     pub mixed_eol: bool,
+    /// 严格解码失败、按 UTF-8 有损预览（无效字节替换为 U+FFFD）：
+    /// 调用方必须按只读打开并拒绝保存，避免把替换字符写回原文件。
+    pub lossy: bool,
 }
 
 /// 编解码失败：一律在写盘前抛出，不允许「尽力而为」地写坏文件。
@@ -197,6 +200,36 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedText, CodecError> {
     Ok(finish(text.into_owned(), TextEncoding::Gbk, false))
 }
 
+/// 预览用解码：严格解码失败时，非二进制内容按 UTF-8 有损解码供只读查看。
+///
+/// 有些真实文本文件混入了无法按 UTF-8 / GBK 解读的字节（例如 zsh 元转义过的
+/// `.zsh_history`、混入乱码的历史文件）。直接拒绝会让「同一个文件 FileBrowser
+/// 能看、我们打不开」；但把 U+FFFD 交给可写编辑器保存又会不可逆地写坏原文件，
+/// 所以这里只负责给出可读预览，并置 `lossy = true`，由调用方禁止写回
+/// （`write_text` 对无法严格解码的现有文件一律拒绝保存）。
+///
+/// 含 NUL 的二进制仍按 [`CodecError::Binary`] 拒绝，不做有损预览。
+pub fn decode_preview(bytes: &[u8]) -> Result<DecodedText, CodecError> {
+    match decode(bytes) {
+        Ok(decoded) => Ok(decoded),
+        Err(CodecError::Binary) => Err(CodecError::Binary),
+        Err(_) => {
+            if bytes.contains(&0u8) {
+                return Err(CodecError::Binary);
+            }
+            // UTF-8 BOM 照常剥掉并记录，保存路径（已禁用）也保持元信息自洽
+            let (body, has_bom) = match bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+                Some(rest) => (rest, true),
+                None => (bytes, false),
+            };
+            let text = String::from_utf8_lossy(body).into_owned();
+            let mut decoded = finish(text, TextEncoding::Utf8, has_bom);
+            decoded.lossy = true;
+            Ok(decoded)
+        }
+    }
+}
+
 fn decode_utf16(body: &[u8], encoding: TextEncoding) -> Result<String, CodecError> {
     // 手写而非 encoding_rs：后者对 UTF-16 的编码方向支持不完整（输出会退化成
     // 单字节），解码方向也因此统一自己实现，避免两个方向行为不一致。
@@ -230,6 +263,7 @@ fn finish(text: String, encoding: TextEncoding, has_bom: bool) -> DecodedText {
         eol,
         has_bom,
         mixed_eol,
+        lossy: false,
     }
 }
 
@@ -461,6 +495,65 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bytes, raw);
+    }
+
+    #[test]
+    fn preview_keeps_clean_text_lossless() {
+        let clean = decode_preview(b"plain\n").expect("utf8");
+        assert!(!clean.lossy);
+        assert_eq!(clean.encoding, TextEncoding::Utf8);
+        assert_eq!(clean.text, "plain\n");
+
+        let mut gbk = GBK_ZHONGWEN.to_vec();
+        gbk.push(b'\n');
+        let gbk_preview = decode_preview(&gbk).expect("gbk");
+        assert!(!gbk_preview.lossy);
+        assert_eq!(gbk_preview.encoding, TextEncoding::Gbk);
+        assert_eq!(gbk_preview.text, "中文\n");
+    }
+
+    #[test]
+    fn preview_lossy_decodes_invalid_bytes_as_replacement() {
+        // 类似 zsh 历史里混杂的坏字节：严格解码失败，但预览应可读且标记 lossy
+        let raw = b"line1\n\xff\xfe broken \xe4\xb8\xad\xff\n";
+        assert!(decode(raw).is_err(), "严格解码必须失败");
+        let preview = decode_preview(raw).expect("lossy preview");
+        assert!(preview.lossy);
+        assert_eq!(preview.encoding, TextEncoding::Utf8);
+        assert!(!preview.has_bom);
+        assert!(preview.text.starts_with("line1\n"));
+        assert!(preview.text.contains('\u{FFFD}'));
+        assert!(preview.text.contains('中'), "合法 UTF-8 片段应保留");
+        assert_eq!(preview.eol, Eol::Lf);
+        assert!(!preview.mixed_eol);
+    }
+
+    #[test]
+    fn preview_keeps_utf8_bom_flag_on_lossy_text() {
+        let raw = b"\xEF\xBB\xBFok\xFF\n";
+        let preview = decode_preview(raw).expect("lossy with bom");
+        assert!(preview.lossy);
+        assert!(preview.has_bom);
+        assert!(preview.text.starts_with("ok"));
+        assert!(!preview.text.starts_with('\u{FEFF}'));
+    }
+
+    #[test]
+    fn preview_still_rejects_binary_with_nul() {
+        assert_eq!(
+            decode_preview(b"\x00\x01\x02binary").unwrap_err(),
+            CodecError::Binary
+        );
+        // 合法 UTF-16 仍按严格解码走，不标记 lossy
+        let utf16 = decode_preview(b"\xFF\xFEa\x00").expect("utf16");
+        assert!(!utf16.lossy);
+        assert_eq!(utf16.encoding, TextEncoding::Utf16Le);
+        assert_eq!(utf16.text, "a");
+        // 坏 UTF-16（载荷奇数长度）回退前先看 NUL：同样按二进制拒绝
+        assert_eq!(
+            decode_preview(b"\xFF\xFEa\x00\x00").unwrap_err(),
+            CodecError::Binary
+        );
     }
 
     #[test]

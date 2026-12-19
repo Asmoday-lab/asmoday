@@ -77,6 +77,7 @@
     "confirmCloseHint": "Save this edit, or throw it away.",
     "saveClose": "Save changes",
     "discard": "Discard",
+    "lossyNotice": "This file contains bytes that cannot be decoded (shown as �). It is opened read-only for preview and cannot be saved, so the original bytes stay untouched.",
     "fontSmaller": "Decrease font size",
     "fontLarger": "Increase font size",
     "fontReset": "Reset font size",
@@ -87,7 +88,8 @@
       "toUtf8": "Convert to UTF-8",
       "bomHint": "File has a UTF-8 BOM; it will be preserved on save",
       "mixed": "Mixed line endings in source; will be normalized to {eol}",
-      "readonly": "Read-only mount"
+      "readonly": "Read-only mount",
+      "lossy": "Undecodable bytes · preview only"
     },
     "menu": {
       "toggle": "Editor settings",

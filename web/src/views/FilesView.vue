@@ -1259,6 +1259,8 @@ interface EditorState {
   /** 原文混用 LF 与 CRLF（后端按多数派定风格，保存后统一） */
   mixedEol: boolean
   readonly: boolean
+  /** 含无法解码字节：UTF-8 有损只读预览，禁止编辑与保存 */
+  lossy: boolean
 }
 
 const editor = ref<EditorState | null>(null)
@@ -2039,6 +2041,7 @@ async function openEditor(entry: EntryInfo) {
     hasBom: false,
     mixedEol: false,
     readonly: false,
+    lossy: false,
   }
   const opened = entry.path
   try {
@@ -2056,6 +2059,7 @@ async function openEditor(entry: EntryInfo) {
     state.hasBom = file.has_bom
     state.mixedEol = file.mixed_eol
     state.readonly = file.readonly
+    state.lossy = file.lossy
   } catch (err) {
     const info = describe(err)
     if (editor.value?.path === opened) editor.value.error = info.message
@@ -2086,6 +2090,15 @@ function convertToUtf8() {
 async function saveEditor(): Promise<boolean> {
   const state = editor.value
   if (!state || state.saving) return false
+  // 只读挂载点 / 有损预览都不允许写回：后者写回会把 U+FFFD 覆盖进原文件
+  if (state.lossy) {
+    showToast(t('files.editor.lossyNotice'))
+    return false
+  }
+  if (state.readonly) {
+    showToast(t('files.readonly.tooltip'))
+    return false
+  }
   state.saving = true
   state.error = null
   try {
@@ -2718,7 +2731,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="flex shrink-0 items-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-xs text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            :disabled="editor.saving"
+            :disabled="editor.saving || editor.readonly || editor.lossy"
             data-testid="editor-save"
             @click="saveEditor"
           >
@@ -2754,6 +2767,14 @@ onBeforeUnmount(() => {
         </nav>
 
         <p
+          v-if="editor.lossy"
+          class="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs fg-warn"
+          data-testid="editor-lossy-notice"
+        >
+          {{ t('files.editor.lossyNotice') }}
+        </p>
+
+        <p
           v-if="editor.error"
           class="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs fg-danger"
         >
@@ -2775,6 +2796,7 @@ onBeforeUnmount(() => {
             :content="editor.content"
             :language="editor.language"
             :dark="isDark"
+            :readonly="editor.readonly || editor.lossy"
             @change="onEditorChange"
             @save="saveEditor"
           />
@@ -2789,7 +2811,7 @@ onBeforeUnmount(() => {
             type="button"
             class="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 transition-colors hover:bg-elevated hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
             :title="t('files.editor.meta.toggle')"
-            :disabled="editor.readonly"
+            :disabled="editor.readonly || editor.lossy"
             @click="metaMenu = !metaMenu"
           >
             <span class="font-mono">{{ encodingLabel(editor.encoding) }}</span>
@@ -2806,7 +2828,8 @@ onBeforeUnmount(() => {
           <span v-if="editor.mixedEol" class="fg-warn">
             {{ t('files.editor.meta.mixed', { eol: eolLabel(editor.eol) }) }}
           </span>
-          <span v-if="editor.readonly" class="ml-auto">{{ t('files.editor.meta.readonly') }}</span>
+          <span v-if="editor.lossy" class="ml-auto fg-warn">{{ t('files.editor.meta.lossy') }}</span>
+          <span v-else-if="editor.readonly" class="ml-auto">{{ t('files.editor.meta.readonly') }}</span>
 
           <div v-if="metaMenu" class="fixed inset-0 z-30" @click="metaMenu = false" />
           <div

@@ -43,6 +43,8 @@ const props = defineProps<{
   content: string
   language: LanguageKey
   dark: boolean
+  /** 只读预览（只读挂载点 / 有损预览）：禁止编辑，快捷键保存仍由外层拦截 */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -61,6 +63,13 @@ const wrapSlot = new Compartment()
 const lineNumbersSlot = new Compartment()
 const activeLineSlot = new Compartment()
 const tabSlot = new Compartment()
+const readOnlySlot = new Compartment()
+
+function readOnlyExtension(): Extension {
+  return props.readonly
+    ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
+    : []
+}
 
 /**
  * CSV / TSV 没有官方语法包：给一个极简 tokenizer 就够用（引号串 + 单元格）。
@@ -297,6 +306,7 @@ async function mountEditor() {
         lineNumbersSlot.of(lineNumbersExtension()),
         activeLineSlot.of(activeLineExtension()),
         tabSlot.of(tabExtension()),
+        readOnlySlot.of(readOnlyExtension()),
       ],
     }),
   })
@@ -330,6 +340,14 @@ watch(
     if (!view) return
     const extension = await resolveLanguage(next)
     view.dispatch({ effects: languageSlot.reconfigure(extension) })
+  },
+)
+
+// 只读锁定（只读挂载点 / 有损预览）：只重配只读段，不重建编辑器
+watch(
+  () => props.readonly,
+  (on) => {
+    view?.dispatch({ effects: readOnlySlot.reconfigure(on ? readOnlyExtension() : []) })
   },
 )
 

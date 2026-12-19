@@ -732,8 +732,10 @@ pub async fn read_text(
         Err(e) => return fs_error(fs::map_io_error(&e, "读取文件失败")),
     };
 
-    // 解不出干净文本就报错，绝不把替换字符（�）喂给编辑器让用户「保存」回磁盘
-    let decoded = match crate::core::text_codec::decode(&raw) {
+    // 解不出干净文本时不再直接拒绝：非二进制文件按 UTF-8 有损预览（无效字节显示为 �），
+    // 响应里带 `lossy: true`，前端只读展示；写接口对这类现有文件一律拒绝保存，
+    // 所以替换字符永远不会落回磁盘。含 NUL 的二进制仍在 decode_preview 里报错。
+    let decoded = match crate::core::text_codec::decode_preview(&raw) {
         Ok(decoded) => decoded,
         Err(err) => {
             return fail_code(
@@ -754,6 +756,7 @@ pub async fn read_text(
         "eol_label": decoded.eol.label(),
         "has_bom": decoded.has_bom,
         "mixed_eol": decoded.mixed_eol,
+        "lossy": decoded.lossy,
         "size": raw.len(),
         "readonly": mount.info.readonly,
     }))
@@ -832,8 +835,28 @@ pub async fn write_text(
         }
     };
 
-    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM
-    let existing = read_style_snapshot(&path).await;
+    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM。
+    // 现有文件无法严格解码（只读预览的坏字节 / NUL 二进制）时拒绝保存：
+    // 预览里的 U+FFFD 一旦写回，原始字节会被不可逆覆盖。
+    let existing_bytes = tokio::fs::read(&path).await.ok();
+    let existing_decoded = existing_bytes
+        .as_deref()
+        .and_then(|raw| crate::core::text_codec::decode(raw).ok());
+    if existing_bytes.is_some() && existing_decoded.is_none() {
+        return fail_code(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "E_ENCODING",
+            "文件包含无法识别的字节，仅支持只读预览，不能保存",
+        );
+    }
+    let existing = match &existing_decoded {
+        Some(decoded) => (decoded.encoding, decoded.eol, decoded.has_bom),
+        None => (
+            crate::core::text_codec::TextEncoding::Utf8,
+            crate::core::text_codec::Eol::Lf,
+            false,
+        ),
+    };
     let encoding = match query.encoding.as_deref() {
         Some(raw) => match crate::core::text_codec::TextEncoding::parse(raw) {
             Some(encoding) => encoding,
@@ -939,23 +962,6 @@ pub async fn write_text(
 }
 
 /// 现有文件的（编码, 换行, BOM）；读不出来或解不出来时退回 UTF-8 / LF / 无 BOM。
-async fn read_style_snapshot(
-    path: &std::path::Path,
-) -> (
-    crate::core::text_codec::TextEncoding,
-    crate::core::text_codec::Eol,
-    bool,
-) {
-    use crate::core::text_codec::{Eol, TextEncoding};
-    match tokio::fs::read(path).await {
-        Ok(bytes) => match crate::core::text_codec::decode(&bytes) {
-            Ok(decoded) => (decoded.encoding, decoded.eol, decoded.has_bom),
-            Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
-        },
-        Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
-    }
-}
-
 /// 配置快照（属性页探测视频分辨率时需要 `media.ffmpeg_path`）。
 pub async fn config_snapshot(state: &AppState) -> Config {
     state.config.read().await.clone()
