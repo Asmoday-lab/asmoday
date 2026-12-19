@@ -643,7 +643,7 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> Result<(), FsError> {
 
 /// 覆盖式移动（仅在 `on_conflict=overwrite` 且目标确为文件时使用）
 pub fn rename_replace(from: &Path, to: &Path) -> Result<(), FsError> {
-    std::fs::rename(from, to).map_err(|e| FsError::Io(format!("替换失败：{e}")))
+    std::fs::rename(from, to).map_err(|e| crate::core::fs::map_io_error(&e, "替换失败"))
 }
 
 /// 用 `lstat` 判断是否存在（不跟随软链接）

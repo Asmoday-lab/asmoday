@@ -126,9 +126,11 @@ jobs:
           ls -la final_release/
 
       # 滚动更新：删掉旧 preview release 连同旧 tag，再以当前 commit 重建。
-      # 预览版固定置顶（GitHub `Latest`）：GitHub 不允许把 prerelease 设为 latest，
-      # 所以不能再带 --prerelease；正式 tag 发版在 release.yml 里用 make_latest:false
-      # 让位，保证「预览版始终在最上面」。标题用 Cargo.toml 的版本号，commit 放正文。
+      # 预览版带 `--prerelease` 标记、不占 `Latest`：GitHub 不允许把 prerelease
+      # 设为 latest，社区惯例也是 `Latest` 只归正式版本（`v*` tag 发版在
+      # release.yml 里 `prerelease: false`，自然成为 Latest）。预览版靠发布时间
+      # 最新排在 Releases 列表顶部并显示 Pre-release 徽章；标题用 Cargo.toml 的
+      # 版本号，commit 放正文。
       - name: Refresh rolling preview release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -34,10 +34,20 @@ fn with_roots<T>(f: impl FnOnce(&[PathBuf]) -> T) -> T {
 }
 
 /// 注册缩略图缓存根目录（启动时调用）；重复注册是幂等的。
+///
+/// 启动时 `<data>/thumbnails` 往往还没创建（首次启动 / 刚清过缓存），
+/// 整条路径 canonicalize 会失败；此时退而解析父目录（`<data>` 已存在），
+/// 把真实父路径与末段拼起来登记，避免 `/var` → `/private/var` 这类软链接
+/// 父路径导致词法判定对不上。
 pub fn register(path: &Path) {
     let mut candidates = vec![path.to_path_buf()];
     if let Ok(canon) = std::fs::canonicalize(path) {
         candidates.push(canon);
+    } else if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+        && let Ok(parent) = std::fs::canonicalize(parent)
+    {
+        candidates.push(parent.join(name));
     }
     let mut guard = store().write().unwrap_or_else(|err| err.into_inner());
     for candidate in candidates {
@@ -144,6 +154,17 @@ mod tests {
         let display = crate::core::fs::normalize_display(&cache);
         assert!(is_cache_dir_lexical(Path::new(&display)));
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn register_accepts_not_yet_created_dir() {
+        let base = unique_dir("missing");
+        let cache = base.join("data").join("thumbnails");
+        assert!(!cache.exists(), "测试前提：缓存目录尚未创建");
+        register(&cache);
+        assert!(is_cache_dir_lexical(&cache));
+        assert!(is_cache_dir_lexical(&cache.join("ab").join("cd")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

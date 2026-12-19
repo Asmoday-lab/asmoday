@@ -363,7 +363,8 @@ pub fn rename_entry(path: &Path, new_name: &str) -> Result<PathBuf, FsError> {
         }
         // 仅大小写变化：走临时名两步改名
         let temp = parent.join(temp_name());
-        std::fs::rename(path, &temp).map_err(|e| FsError::Io(format!("重命名失败：{e}")))?;
+        std::fs::rename(path, &temp)
+            .map_err(|e| crate::core::fs::map_io_error(&e, "重命名失败"))?;
         match rename_no_replace(&temp, &target) {
             Ok(()) => {}
             Err(err) => {
