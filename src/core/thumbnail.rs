@@ -282,6 +282,28 @@ impl Thumbnailer {
         &self.cache_dir
     }
 
+    /// 该源路径是否位于缩略图缓存目录里（纯字面判定，不碰磁盘）。
+    ///
+    /// 文件管理不再屏蔽 `data/` 后，缓存目录可能被用户浏览到；缓存里的产物
+    /// 如果再作为源图生成缩略图，就会写回同一目录并指数增殖，所以这类路径
+    /// 一律直接回占位图。
+    pub fn is_cache_path(&self, path: &Path) -> bool {
+        crate::core::cache_dir::is_under_lexical(path, &self.cache_dir)
+            || crate::core::cache_dir::is_cache_dir_lexical(path)
+    }
+
+    /// 词法未命中时再看一眼真实路径（软链接指向缓存目录的情况）。
+    /// 只在缓存 miss、准备真正生成前调用，热路径（缓存命中）不增加系统调用。
+    fn is_cache_path_resolved(&self, path: &Path) -> bool {
+        if self.is_cache_path(path) {
+            return true;
+        }
+        match std::fs::canonicalize(path) {
+            Ok(real) => self.is_cache_path(&real),
+            Err(_) => false,
+        }
+    }
+
     /// 应用 `[media]` 配置（启动时与配置热重载后调用）。
     pub fn apply_limits(&self, limit_bytes: u64, max_age_secs: u64) {
         self.limit_bytes
@@ -513,10 +535,17 @@ impl Thumbnailer {
             fingerprint: fp,
             fresh_write,
         } = key;
+        // 缓存目录里的文件不是用户媒体：直接占位，不读源图也不落缓存
+        if self.is_cache_path(path) {
+            return (ThumbOutcome::Placeholder, None);
+        }
         let dir = unit_dir(&self.cache_dir, path);
 
         if let Some(outcome) = Self::cached(&dir, &fp, width).await {
             return (outcome, None);
+        }
+        if self.is_cache_path_resolved(path) {
+            return (ThumbOutcome::Placeholder, None);
         }
 
         // 下载中的大文件先不生成（设计文档 3.4.1）：写盘还没结束，
@@ -674,10 +703,17 @@ impl Thumbnailer {
         fresh_write: bool,
     ) -> ThumbOutcome {
         let width = width.clamp(64, 1024);
+        // 缓存目录里的文件（哪怕是视频）也不截帧
+        if self.is_cache_path(path) {
+            return ThumbOutcome::Placeholder;
+        }
         let dir = unit_dir(&self.cache_dir, path);
 
         if let Some(outcome) = Self::cached_poster(&dir, &fp, width).await {
             return outcome;
+        }
+        if self.is_cache_path_resolved(path) {
+            return ThumbOutcome::Placeholder;
         }
 
         // 正在下载的影视文件：截帧要拉起 FFmpeg 进程，比解图更贵，
@@ -1502,6 +1538,31 @@ mod tests {
             assert!(!name.ends_with(".th"), "不应出现 .th 旁路文件：{name}");
         }
         let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    /// 缓存目录里的图片绝不能再被生成缩略图（否则产物写回同一目录，指数增殖）
+    #[test]
+    fn cache_dir_files_are_never_thumbnailed() {
+        let cache = scratch_dir("thumb-self");
+        let source = cache.join("a.png");
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([9, 9, 9, 255]))
+            .save(&source)
+            .unwrap();
+
+        let thumbnails = Thumbnailer::new(cache.clone());
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (outcome, fresh) = rt.block_on(thumbnails.get(&source, 64, None));
+        assert!(matches!(outcome, ThumbOutcome::Placeholder));
+        assert!(fresh.is_none());
+        assert!(
+            collect_files(&cache).len() == 1,
+            "只应有源图本身，缓存里不得出现新产物：{:?}",
+            collect_files(&cache)
+        );
         let _ = fs::remove_dir_all(&cache);
     }
 

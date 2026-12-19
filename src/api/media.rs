@@ -378,7 +378,7 @@ pub async fn storage(
     };
     let meta = match tokio::fs::metadata(&path).await {
         Ok(meta) => meta,
-        Err(err) => return fs_error(FsError::Io(format!("读取目录信息失败：{err}"))),
+        Err(err) => return fs_error(fs::map_io_error(&err, "读取目录信息失败")),
     };
     let dir = if meta.is_dir() {
         path
@@ -423,6 +423,13 @@ pub async fn thumb(
 
     // .asmoday-part 临时文件不可预览（设计文档 3.2.6.4，v3.4.0）：直接回占位图
     if crate::core::path_guard::is_part_path(&path) {
+        return placeholder();
+    }
+
+    // 缩略图缓存目录里的文件不参与缩略图生成：直接回占位图，既不读源图，
+    // 也不写新缓存。否则缓存产物会被当成普通图片再缩略图一遍，写回同一目录，
+    // 下一轮又成为新的「图片」，按宽度倍数指数增殖。
+    if state.thumbnails.is_cache_path(&path) {
         return placeholder();
     }
 
@@ -1191,18 +1198,20 @@ fn album_page_start(
         }
     })
 }
-/// 扫描时要跳过的目录名：应用自身的数据/构建产物不算媒体库
+/// 扫描时要跳过的目录名：应用自身的构建 / 依赖产物不算媒体库。
+///
+/// 缩略图缓存目录（默认 `<data>/thumbnails`）不在这里按名字排除 ——
+/// 它由 `core::cache_dir` 按**精确路径**排除，用户的相册目录叫 `data`/`thumbnails`
+/// 也不会被误伤；文件管理里所有目录照常可见。
 const SKIP_DIRS: &[&str] = &[
     // 程序自身的工作目录：文件管理仍可浏览，但媒体库不能把项目截图、
     // 品牌素材、测试图片收进来并预生成缩略图。
     "asmoday",
     "node_modules",
     ".git",
-    "data",
     "dist",
     "target",
     ".shots",
-    "thumbnails",
 ];
 
 /// 从**目录清单**里找同名字幕，不再逐条 `is_file`（v4.9.9）。
@@ -1410,7 +1419,7 @@ struct LinkPolicy {
     /// 媒体根的规范路径；拿不到（根不可读 / UNC 掉线）时退化成「不判库内」，
     /// 链接按老口径全跟，总比整座库突然变空要好
     root_real: Option<PathBuf>,
-    /// 媒体根的字面路径，拼「库内真实位置」做保留目录判定用
+    /// 媒体根的字面路径，拼「库内真实位置」做缩略图缓存目录判定用
     root_display: PathBuf,
     /// 本次扫描的深度（根之下还能往下走几层）
     depth: usize,
@@ -1454,7 +1463,7 @@ impl LinkPolicy {
         if !reached {
             return false;
         }
-        // 祖先里只要有一层是隐藏目录 / SKIP_DIRS / 保留目录，真实位置就走不到
+        // 祖先里只要有一层是隐藏目录 / SKIP_DIRS / 缩略图缓存目录，真实位置就走不到
         let mut walked = self.root_display.clone();
         for part in parts.iter().take(ancestors) {
             let name = part.to_string_lossy();
@@ -1462,7 +1471,7 @@ impl LinkPolicy {
                 return false;
             }
             walked.push(*part);
-            if crate::core::reserved::is_reserved_lexical(&walked) {
+            if crate::core::cache_dir::is_cache_dir_lexical(&walked) {
                 return false;
             }
         }
@@ -1556,12 +1565,12 @@ fn scan_raw(
             }
 
             if as_dir {
-                // 应用数据目录（缩略图缓存就在里面）绝不进媒体库：
+                // 缩略图缓存目录绝不进媒体库：
                 // 缓存里的图会被再缩略图一遍，产物写回同一目录，越扫越多。
                 if level < depth
                     && !name.starts_with('.')
                     && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
-                    && !crate::core::reserved::is_reserved_lexical(&path)
+                    && !crate::core::cache_dir::is_cache_dir_lexical(&path)
                 {
                     let linked = via_link || entry.kind == KIND_LINK;
                     if linked {
@@ -1919,7 +1928,7 @@ fn walk_into_index(
                     if level < depth
                         && !name.starts_with('.')
                         && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
-                        && !crate::core::reserved::is_reserved_lexical(&path)
+                        && !crate::core::cache_dir::is_cache_dir_lexical(&path)
                     {
                         let linked = via_link || entry.kind == KIND_LINK;
                         if linked {
@@ -2715,11 +2724,11 @@ fn scan_albums(
             }
 
             if as_dir {
-                // 同上：数据目录不是相册
+                // 同上：缩略图缓存目录不是相册
                 if level < depth
                     && !name.starts_with('.')
                     && !SKIP_DIRS.contains(&name.to_lowercase().as_str())
-                    && !crate::core::reserved::is_reserved_lexical(&path)
+                    && !crate::core::cache_dir::is_cache_dir_lexical(&path)
                 {
                     let linked = via_link || entry.kind == KIND_LINK;
                     if linked {
@@ -3456,14 +3465,14 @@ mod tests {
         }
         // 空目录不是相册
         std::fs::create_dir_all(root.join("empty")).unwrap();
-        // 数据目录（SKIP_DIRS）里的图不算
-        let data = root.join("data");
-        std::fs::create_dir_all(&data).unwrap();
-        touch(&data, "cache.jpg", 1_700_000_009);
+        // 构建/依赖目录（SKIP_DIRS）里的图不算
+        let skipped = root.join("node_modules");
+        std::fs::create_dir_all(&skipped).unwrap();
+        touch(&skipped, "cache.jpg", 1_700_000_009);
 
         let mut raw = scan_albums(&root, 3, &["image"], None, false, MediaSymlinkScope::Local);
         sort_albums(&mut raw, NEWEST);
-        assert_eq!(raw.len(), 3, "只该有 a/b/c 三本，空目录与数据目录都不算");
+        assert_eq!(raw.len(), 3, "只该有 a/b/c 三本，空目录与 SKIP_DIRS 都不算");
 
         let mut seen = Vec::new();
         let mut cursor: Option<MediaCursor> = None;

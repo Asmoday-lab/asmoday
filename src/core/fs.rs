@@ -189,20 +189,29 @@ pub fn normalize_display(path: &Path) -> String {
 /// `follow_symlinks = true` 时，经由**挂载点内软链接**逃出允许根的目标不再拒绝，
 /// 但保留链接前缀返回（理由见 `path_guard::resolve_existing` 的注释）；
 /// 直接传挂载点外的绝对路径依旧 403。
+/// `canonicalize` 失败的错误归码：权限不足必须是 403 `E_FORBIDDEN`，不能和
+/// 「路径不存在」混成同一个 404——无权限目录在页面上要提示去查权限，而不是
+/// 让用户以为目录被删了（与 `path_guard::canonicalize_or_err` 同口径）。
+fn map_canonicalize_error(err: &std::io::Error, raw: &str) -> FsError {
+    if err.kind() == std::io::ErrorKind::PermissionDenied {
+        FsError::Forbidden(format!("无法访问路径：{raw}（权限不足，拒绝访问）"))
+    } else {
+        FsError::NotFound(format!("路径不存在：{raw}"))
+    }
+}
+
 pub fn resolve_existing(
     raw: &str,
     allowed: &[PathBuf],
     follow_symlinks: bool,
 ) -> Result<PathBuf, FsError> {
     let candidate = parse_candidate(raw)?;
-    let canon = std::fs::canonicalize(&candidate)
-        .map_err(|_| FsError::NotFound(format!("路径不存在：{raw}")))?;
-    ensure_not_reserved(&canon)?;
+    let canon =
+        std::fs::canonicalize(&candidate).map_err(|err| map_canonicalize_error(&err, raw))?;
     if ensure_within(&canon, allowed).is_ok() {
         return Ok(canon);
     }
     if follow_symlinks && crate::core::path_guard::escaped_via_symlink(&candidate, allowed) {
-        ensure_not_reserved(&candidate)?;
         return Ok(candidate);
     }
     Err(FsError::Forbidden("该路径不在已授权的挂载点内".to_string()))
@@ -228,20 +237,6 @@ fn parse_candidate(raw: &str) -> Result<PathBuf, FsError> {
     }
 
     Ok(path.to_path_buf())
-}
-
-/// 应用数据目录（SQLite / 日志 / 缩略图缓存）不对任何接口开放。
-///
-/// 默认数据目录 `<cwd>/data` 通常就在挂载点里，缩略图缓存一旦可浏览、
-/// 可缩略，就会自己给自己生成缓存而无限增殖（FileBrowser 把缓存放在
-/// 可浏览根之外，我们靠这道闸达到同样效果）。
-fn ensure_not_reserved(path: &Path) -> Result<(), FsError> {
-    if crate::core::reserved::is_reserved(path) {
-        return Err(FsError::Forbidden(
-            "该路径属于应用数据目录，不对外开放".to_string(),
-        ));
-    }
-    Ok(())
 }
 
 /// 第二道闸：真实路径必须落在允许根之内。
@@ -561,18 +556,15 @@ async fn build_entry(
 ///
 /// - `.asmoday-part` 临时文件任何情况下都不显示（设计文档 3.2.6.4）；
 /// - 跨平台系统垃圾（desktop.ini / Thumbs.db / .DS_Store / ._* / ~$*）
-///   优先级高于 `show_hidden`：开关打开也不返回（设计文档 3.3.7）；
-/// - 应用数据目录（SQLite / 日志 / 缩略图缓存）永不出现。缩略图缓存若被当
-///   普通图片列出来，浏览器会把缓存再缩略图一遍 —— 产物写回同一目录，
-///   下一轮又成了新的「图片」，大小按倍数膨胀。
-pub fn skip_listing_name(dir: &Path, name: &str, show_hidden: bool) -> bool {
+///   优先级高于 `show_hidden`：开关打开也不返回（设计文档 3.3.7）。
+///
+/// 文件管理不屏蔽任何目录：应用数据目录（`data/`、缩略图缓存）照常列出，
+/// 缩略图生成与媒体扫描各自跳过缓存目录（`core::cache_dir`）。
+pub fn skip_listing_name(name: &str, show_hidden: bool) -> bool {
     if crate::core::path_guard::is_part_file(name) {
         return true;
     }
     if crate::core::junk::is_system_junk(name) {
-        return true;
-    }
-    if crate::core::reserved::is_reserved_lexical(&dir.join(name)) {
         return true;
     }
     // 设计文档 3.2：默认隐藏以 `.` 开头的系统项（.git / .env …），
@@ -633,7 +625,7 @@ pub async fn list_dir(
         .map_err(|e| map_io_error(&e, &format!("遍历目录失败（{}）", normalize_display(dir))))?
     {
         let name = entry.file_name().to_string_lossy().to_string();
-        if skip_listing_name(dir, &name, show_hidden) {
+        if skip_listing_name(&name, show_hidden) {
             continue;
         }
         // file_type() 不跟随软链接，避免指向目录的链接被当作目录递归进去
@@ -1392,5 +1384,26 @@ mod tests {
         let io_err = map_io_error(&other, "读取目录失败");
         assert!(matches!(io_err, FsError::Io(_)));
         assert_eq!(crate::api::error::code_of(&io_err), "E_INTERNAL");
+    }
+
+    /// 路径解析时权限不足同样要报 403，不能被吞成 404「路径不存在」
+    #[test]
+    fn canonicalize_permission_denied_maps_to_forbidden() {
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let err = map_canonicalize_error(&denied, "/mnt/secret");
+        assert!(matches!(err, FsError::Forbidden(_)));
+        assert_eq!(crate::api::error::code_of(&err), "E_FORBIDDEN");
+        assert_eq!(
+            crate::api::error::status_of(&err),
+            axum::http::StatusCode::FORBIDDEN
+        );
+
+        let missing = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let err = map_canonicalize_error(&missing, "/mnt/gone");
+        assert!(matches!(err, FsError::NotFound(_)));
+        assert_eq!(
+            crate::api::error::status_of(&err),
+            axum::http::StatusCode::NOT_FOUND
+        );
     }
 }

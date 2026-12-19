@@ -395,11 +395,6 @@ pub fn resolve_existing(mount: &MountEntry, raw: &str) -> Result<PathBuf, FsErro
     let root = mount.canon_root()?;
     let candidate = absolute(mount, raw)?;
     let canon = canonicalize_or_err(&candidate, raw, "路径不存在")?;
-    if crate::core::reserved::is_reserved(&canon) {
-        return Err(FsError::Forbidden(
-            "该路径属于应用数据目录，不对外开放".to_string(),
-        ));
-    }
     if within(&canon, root) {
         return Ok(canon);
     }
@@ -429,11 +424,6 @@ pub fn resolve_existing_nofollow(mount: &MountEntry, raw: &str) -> Result<PathBu
         return Err(FsError::BadRequest("path 缺少文件名".to_string()));
     };
     let parent_canon = canonicalize_or_err(parent, raw, "路径不存在")?;
-    if crate::core::reserved::is_reserved(&parent_canon) {
-        return Err(FsError::Forbidden(
-            "该路径属于应用数据目录，不对外开放".to_string(),
-        ));
-    }
     if !within(&parent_canon, root) {
         // 父目录经软链接逃出挂载点：配置允许时继续按**链接前缀**寻址
         // （最后一段仍不跟随，删除/重命名作用于链接路径本身指向的条目）。
@@ -459,11 +449,6 @@ pub fn resolve_child(mount: &MountEntry, parent: &str, name: &str) -> Result<Pat
 
     let parent_raw = absolute(mount, parent)?;
     let parent_canon = canonicalize_or_err(&parent_raw, parent, "目录不存在")?;
-    if crate::core::reserved::is_reserved(&parent_canon) {
-        return Err(FsError::Forbidden(
-            "该目录属于应用数据目录，不对外开放".to_string(),
-        ));
-    }
     if !within(&parent_canon, root) {
         if mount.info.follow_symlinks
             && escaped_via_symlink_in(&parent_raw, root)
@@ -500,11 +485,6 @@ fn ensure_child_link_safe(target: &Path, root: &Path) -> Result<(), FsError> {
         return Ok(());
     }
     let resolved = resolve_link_chain(target);
-    if crate::core::reserved::is_reserved(&resolved) {
-        return Err(FsError::Forbidden(
-            "该路径属于应用数据目录，不对外开放".to_string(),
-        ));
-    }
     // `follow_symlinks` 只放开「读链接」，不放行「借链接写到外面」：
     // 最后一段是软链接时，写入一律要求链接目标仍在本挂载点内，
     // 否则 touch / 上传 / WebDAV PUT 会顺着指向外部的链接落盘越界。

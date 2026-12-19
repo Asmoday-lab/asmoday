@@ -10,7 +10,6 @@
 //! 创建 `.DS_Store`；只拒绝写而不过滤，历史遗留的垃圾会一直出现在列表里。
 
 use std::fmt;
-use std::path::{Path, PathBuf};
 
 use bytes::{Buf, Bytes};
 use dav_server::davpath::DavPath;
@@ -20,7 +19,7 @@ use dav_server::fs::{
 };
 use futures_util::StreamExt;
 
-use crate::core::{junk, path_guard, reserved};
+use crate::core::{junk, path_guard};
 
 /// 只按最后一段名字判定（临时文件 / 系统垃圾）。
 fn hidden_by_name(path: &DavPath) -> bool {
@@ -33,29 +32,23 @@ fn is_hidden(name: &str) -> bool {
 }
 
 /// 把任意 `DavFileSystem` 包成「隐藏临时文件与系统垃圾」的版本。
+///
+/// 不屏蔽任何真实目录：应用数据目录 / 缩略图缓存在 WebDAV 里同样可见，
+/// 与文件管理列表保持一致。
 #[derive(Clone)]
 pub struct CleanFs {
     inner: std::sync::Arc<dyn DavFileSystem + Send + Sync>,
-    /// 该 handler 对应的挂载点根：用来把 DavPath 还原成绝对路径，
-    /// 判断是否落在应用数据目录里（缩略图缓存就在其中）。
-    root: PathBuf,
 }
 
 impl CleanFs {
-    pub fn new(inner: Box<dyn DavFileSystem + Send + Sync>, root: &Path) -> Box<Self> {
+    pub fn new(inner: Box<dyn DavFileSystem + Send + Sync>) -> Box<Self> {
         Box::new(Self {
             inner: std::sync::Arc::from(inner),
-            root: root.to_path_buf(),
         })
     }
 
-    /// 该 DavPath 是否指向应用数据目录（或其中任何位置）。
-    fn is_reserved(&self, path: &DavPath) -> bool {
-        reserved::is_reserved_lexical(&self.root.join(path.as_rel_ospath()))
-    }
-
     fn denied(&self, path: &DavPath) -> bool {
-        hidden_by_name(path) || self.is_reserved(path)
+        hidden_by_name(path)
     }
 }
 
@@ -92,15 +85,12 @@ impl DavFileSystem for CleanFs {
     ) -> FsFuture<'a, FsStream<Box<dyn DavDirEntry>>> {
         Box::pin(async move {
             let stream = self.inner.read_dir(path, meta).await?;
-            let base = self.root.join(path.as_rel_ospath());
             let filtered = stream.filter(move |entry| {
                 let keep = match entry {
                     Ok(entry) => {
                         let name = String::from_utf8_lossy(&entry.name()).to_string();
-                        // 名字过滤 + 保留目录过滤：
-                        // 应用数据目录对 WebDAV 客户端也必须是「不存在」，
-                        // 否则客户端会去同步一个永远 403 的目录。
-                        !is_hidden(&name) && !reserved::is_reserved_lexical(&base.join(&name))
+                        // 只挡临时文件与系统垃圾；真实目录（含 data/ 与缩略图缓存）照常可见
+                        !is_hidden(&name)
                     }
                     // 出错项原样放行，交给上层决定怎么回（通常直接跳过）
                     Err(_) => true,
@@ -290,14 +280,14 @@ mod tests {
         assert!(!hidden_by_name(&root));
     }
 
-    /// 应用数据目录对 WebDAV 也必须「不存在」：
-    /// 不拦的话客户端会去同步一个永远 403 的目录，缩略图缓存也会被当成普通图片。
+    /// 数据目录 / 缩略图缓存对 WebDAV 同样可见（与文件管理列表一致），
+    /// 只有临时文件与系统垃圾被挡掉。
     #[test]
-    fn reserved_dir_is_denied_for_dav() {
+    fn data_dir_is_visible_for_dav() {
         use dav_server::localfs::LocalFs;
 
         let base = std::env::temp_dir().join(format!(
-            "asmoday-dav-reserved-{}-{}",
+            "asmoday-dav-data-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -307,15 +297,16 @@ mod tests {
         std::fs::create_dir_all(base.join("data").join("thumbnails")).unwrap();
         std::fs::create_dir_all(base.join("photos")).unwrap();
         let root = std::fs::canonicalize(&base).unwrap();
-        crate::core::reserved::register(&root.join("data"));
 
-        let fs = CleanFs::new(
-            LocalFs::new(&root, true, cfg!(windows), cfg!(target_os = "macos")),
+        let fs = CleanFs::new(LocalFs::new(
             &root,
-        );
-        assert!(fs.is_reserved(&DavPath::new("/data/thumbnails/a.webp").unwrap()));
-        assert!(fs.is_reserved(&DavPath::new("/data").unwrap()));
-        assert!(!fs.is_reserved(&DavPath::new("/photos/a.jpg").unwrap()));
+            true,
+            cfg!(windows),
+            cfg!(target_os = "macos"),
+        ));
+        assert!(!fs.denied(&DavPath::new("/data/thumbnails/a.webp").unwrap()));
+        assert!(!fs.denied(&DavPath::new("/data").unwrap()));
+        assert!(fs.denied(&DavPath::new("/data/.asmoday-part.abcd1234").unwrap()));
 
         let _ = std::fs::remove_dir_all(&base);
     }

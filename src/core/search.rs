@@ -350,7 +350,7 @@ async fn read_entries(abs: &Path) -> Result<Vec<CachedEntry>, FsError> {
     })? {
         let name = entry.file_name().to_string_lossy().to_string();
         // 搜索一律显示隐藏项：用户敲了关键词就是明确想看，别被 show_hidden 挡住
-        if fs::skip_listing_name(abs, &name, true) {
+        if fs::skip_listing_name(&name, true) {
             continue;
         }
         // file_type 不跟随链接（Windows 上 readdir 自带属性，这里不产生额外系统调用）

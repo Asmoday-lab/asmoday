@@ -287,6 +287,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         .clone()
         .or_else(|| std::env::var("ASMODAY_DATA_DIR").ok().map(PathBuf::from))
         .unwrap_or_else(|| runtime_dir.join("data"));
+    // 缩略图缓存根目录：缩略器与索引共用同一个串（索引靠它回收外部删除的缓存单元）
+    let thumb_dir = data_dir.join("thumbnails");
 
     // ---- 运行日志（data/logs，10 MiB × 5 轮转）----
     core::logging::init(&data_dir);
@@ -307,11 +309,12 @@ async fn run(cli: Cli) -> Result<(), String> {
     std::fs::create_dir_all(&data_dir)
         .map_err(|e| format!("cannot create data dir {}: {e}", data_dir.display()))?;
 
-    // 应用数据目录（SQLite / 日志 / 缩略图缓存）登记为「保留目录」：
-    // 列表里不出现，接口一律 403。默认挂载点是 cwd、默认数据目录是 cwd/data，
-    // 两者天生重叠 —— 不拦的话缩略图缓存会作为普通图片被再次缩略图，
+    // 缩略图缓存目录登记为「排除目录」：文件管理照常可见，但缩略图生成与
+    // 媒体扫描跳过它。默认挂载点是运行时目录、默认数据目录是 `<cwd>/data`，
+    // 两者天生重叠 —— 不排除的话缩略图缓存会作为普通图片被再次缩略图，
     // 产物写回同一目录，下一轮又成新图片，按宽度倍数指数增殖。
-    core::reserved::register(&data_dir);
+    // 数据目录里的其它文件（含 SQLite / 日志）不再屏蔽，用户可以在文件管理里正常浏览。
+    core::cache_dir::register(&thumb_dir);
 
     // `--backup PATH`：热备份后直接退出（设计文档 4.1）。
     // 刻意放在单实例锁**之前** —— 备份是只读操作，服务正在跑的时候也要能备份，
@@ -537,8 +540,6 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     };
 
-    // 缩略图缓存根：缩略器与索引共用同一个串（索引靠它回收外部删除的缓存单元）
-    let thumb_dir = data_dir.join("thumbnails");
     let downloads = Arc::new(core::download::DownloadManager::new(
         // 重定向由 download::send_following 自己跟：reqwest 的自动跟随会在
         // 跨源跳转时丢掉 Cookie / Referer / Authorization（插件传下来的鉴权头
@@ -707,12 +708,12 @@ async fn run(cli: Cli) -> Result<(), String> {
 
     crate::log_info!("config file: {}", config_path.display());
     crate::log_info!("data directory: {}", data_dir.display());
-    // 显式把数据目录（或它的子目录）挂出来时，该挂载点会整体不可见 —— 明确告知，
-    // 免得用户以为「挂载点掉了」。数据目录永远不对外，这是安全红线。
+    // 显式把缩略图缓存目录（或它的子目录）挂出来时，该挂载点仍可浏览，但缩略图
+    // 生成与媒体库不会处理其中的文件 —— 明确告知，免得用户以为缩略图坏了。
     for mount in &state.config.read().await.system.mounts {
-        if core::reserved::is_reserved(std::path::Path::new(&mount.path)) {
+        if core::cache_dir::is_cache_dir(std::path::Path::new(&mount.path)) {
             crate::log_warn!(
-                "mount '{}' ({}) is inside the application data directory and will be hidden",
+                "mount '{}' ({}) is the thumbnail cache directory; thumbnails and media scanning skip it",
                 mount.name.as_deref().unwrap_or(&mount.path),
                 mount.path
             );
