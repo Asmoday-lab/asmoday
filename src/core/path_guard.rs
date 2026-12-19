@@ -762,15 +762,23 @@ fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 ///    单管理员场景下预检与改名之间的极小竞态窗口可接受（设计文档「已知限制」）。
 #[cfg(target_os = "linux")]
 fn hard_link_or_rename(from: &Path, to: &Path) -> std::io::Result<()> {
-    hard_link_or_rename_with(from, to, std::fs::hard_link)
+    hard_link_or_rename_with(from, to, fs_hard_link)
+}
+
+/// 普通硬链接的一层函数指针包装：直接把 `std::fs::hard_link` 当高阶函数
+/// 传入泛型会触发 `FnOnce is not general enough` 编译错误。
+#[cfg(target_os = "linux")]
+fn fs_hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)
 }
 
 /// 可注入 `link` 实现的核心逻辑，便于单测模拟「文件系统拒绝硬链接」。
 #[cfg(target_os = "linux")]
-fn hard_link_or_rename_with<F>(from: &Path, to: &Path, link: F) -> std::io::Result<()>
-where
-    F: FnOnce(&Path, &Path) -> std::io::Result<()>,
-{
+fn hard_link_or_rename_with(
+    from: &Path,
+    to: &Path,
+    link: fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     match link(from, to) {
         Ok(()) => std::fs::remove_file(from),
         Err(err) if is_already_exists(&err) => Err(err),
@@ -1265,7 +1273,7 @@ mod rename_fallback_tests {
         let to = dir.join("dst.aac");
         std::fs::write(&from, b"audio").unwrap();
 
-        hard_link_or_rename_with(&from, &to, std::fs::hard_link).unwrap();
+        hard_link_or_rename_with(&from, &to, fs_hard_link).unwrap();
 
         assert!(!from.exists(), "占位成功后应删除源");
         assert_eq!(std::fs::read(&to).unwrap(), b"audio");
