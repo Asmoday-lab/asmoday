@@ -46,6 +46,7 @@ const isFilled = (index: number) => props.filled || (headSolid.value && index ==
       v-for="(d, i) in paths"
       :key="i"
       :d="d"
+      fill-rule="evenodd"
       :fill="isFilled(i) ? 'currentColor' : 'none'"
       :stroke="isFilled(i) ? 'none' : 'currentColor'"
     />

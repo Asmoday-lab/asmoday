@@ -2186,25 +2186,25 @@ function iconFor(entry: EntryInfo): IconName {
   if (isFolderEntry(entry)) return 'folder'
 
   const ext = extensionOf(entry.name)
-  if (ext === '') return 'file'
-  if (FONT_EXTS.has(ext)) return 'font'
-  if (SHELL_EXTS.has(ext)) return 'terminal'
-  if (CODE_EXTS.has(ext)) return 'code'
-  if (DOC_EXTS.has(ext)) return 'fileText'
+  if (ext === '') return 'fileSolid'
+  if (FONT_EXTS.has(ext)) return 'fontSolid'
+  if (SHELL_EXTS.has(ext)) return 'terminalSolid'
+  if (CODE_EXTS.has(ext)) return 'codeSolid'
+  if (DOC_EXTS.has(ext)) return 'textSolid'
 
   switch (entry.kind) {
     case 'image':
-      return 'gallery'
+      return 'imageSolid'
     case 'video':
-      return 'video'
+      return 'videoSolid'
     case 'audio':
-      return 'audio'
+      return 'audioSolid'
     case 'archive':
-      return 'archive'
+      return 'archiveSolid'
     case 'text':
-      return 'fileText'
+      return 'textSolid'
     default:
-      return 'file'
+      return 'fileSolid'
   }
 }
 
@@ -3464,7 +3464,7 @@ onBeforeUnmount(() => {
                     draggable="false"
                     @error="markThumbFailed(entry.path)"
                   />
-                  <AppIcon v-else :name="iconFor(entry)" :size="30" :filled="isFolderEntry(entry)" />
+                  <AppIcon v-else :name="iconFor(entry)" :size="30" filled />
                   <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
                   <span
                     v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3517,7 +3517,7 @@ onBeforeUnmount(() => {
                   class="absolute inset-0 grid place-items-center"
                   :class="toneFor(entry)"
                 >
-                  <AppIcon :name="iconFor(entry)" :size="40" :filled="isFolderEntry(entry)" />
+                  <AppIcon :name="iconFor(entry)" :size="40" filled />
                 </span>
                 <span
                   v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
@@ -3626,7 +3626,7 @@ onBeforeUnmount(() => {
                   :alt="entry.name"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="14" :filled="isFolderEntry(entry)" />
+                <AppIcon v-else :name="iconFor(entry)" :size="14" filled />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"
