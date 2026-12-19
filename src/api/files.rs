@@ -668,6 +668,7 @@ fn encode_rfc5987(name: &str) -> String {
 ///
 /// 与 `/api/files/raw` 的区别是**带元信息**：字符编码、换行符风格、是否有 BOM。
 /// 内容里的换行符统一成 `\n` 传输，保存时由服务端按 `eol_type` 还原。
+/// 严格解不干净的非二进制文本按逐字节占位无损打开，响应带 `lossy: true`。
 pub async fn read_text(
     State(state): State<AppState>,
     _user: AuthUser,
@@ -732,8 +733,10 @@ pub async fn read_text(
         Err(e) => return fs_error(fs::map_io_error(&e, "读取文件失败")),
     };
 
-    // 解不出干净文本就报错，绝不把替换字符（�）喂给编辑器让用户「保存」回磁盘
-    let decoded = match crate::core::text_codec::decode(&raw) {
+    // 严格 UTF-8 / GBK 都解不干净的非二进制文本仍可打开：无法解码的原始字节
+    // 逐字节映射成占位字符（前端显示为 \xNN），可正常编辑，保存时原样还原字节；
+    // 含 NUL 的二进制仍拒绝并报 E_ENCODING。
+    let decoded = match crate::core::text_codec::decode_for_editor(&raw) {
         Ok(decoded) => decoded,
         Err(err) => {
             return fail_code(
@@ -754,6 +757,7 @@ pub async fn read_text(
         "eol_label": decoded.eol.label(),
         "has_bom": decoded.has_bom,
         "mixed_eol": decoded.mixed_eol,
+        "lossy": decoded.lossy,
         "size": raw.len(),
         "readonly": mount.info.readonly,
     }))
@@ -832,10 +836,18 @@ pub async fn write_text(
         }
     };
 
-    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM
+    // 目标风格：显式参数优先，其次沿用磁盘上现有文件的编码 / 换行 / BOM。
+    // 现有文件若是以占位字符打开的（lossy），沿用 UTF-8 并把占位字符还原回原字节。
+    use crate::core::text_codec::{Eol, TextEncoding};
     let existing = read_style_snapshot(&path).await;
+    let existing_lossy = existing.as_ref().is_some_and(|decoded| decoded.lossy);
+    let existing_encoding = existing
+        .as_ref()
+        .map_or(TextEncoding::Utf8, |decoded| decoded.encoding);
+    let existing_eol = existing.as_ref().map_or(Eol::Lf, |decoded| decoded.eol);
+    let existing_bom = existing.as_ref().is_some_and(|decoded| decoded.has_bom);
     let encoding = match query.encoding.as_deref() {
-        Some(raw) => match crate::core::text_codec::TextEncoding::parse(raw) {
+        Some(raw) => match TextEncoding::parse(raw) {
             Some(encoding) => encoding,
             None => {
                 return fail(
@@ -844,10 +856,10 @@ pub async fn write_text(
                 );
             }
         },
-        None => existing.0,
+        None => existing_encoding,
     };
     let eol = match query.eol.as_deref() {
-        Some(raw) => match crate::core::text_codec::Eol::parse(raw) {
+        Some(raw) => match Eol::parse(raw) {
             Some(eol) => eol,
             None => {
                 return fail(
@@ -856,7 +868,7 @@ pub async fn write_text(
                 );
             }
         },
-        None => existing.1,
+        None => existing_eol,
     };
     let bom = match query.bom.as_deref() {
         Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
@@ -869,18 +881,32 @@ pub async fn write_text(
                 );
             }
         },
-        None => existing.2,
+        None => existing_bom,
     };
 
-    // 编码不可逆（例如 GBK 文件里出现 emoji）：拒绝写盘，宁可报错也不落一坨乱码
-    let encoded = match crate::core::text_codec::encode(text, encoding, eol, bom) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            return fail_code(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "E_ENCODING",
-                err.message(),
-            );
+    // 有损文件的占位字符只对应原始字节，转成 GBK / UTF-16 等编码会把它们变成
+    // 别的字符（等于再次破坏文件）：只允许按 UTF-8 占位回写。
+    if existing_lossy && encoding != TextEncoding::Utf8 {
+        return fail_code(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "E_ENCODING",
+            "文件含无法解码的字节，只能按 UTF-8 原样保存",
+        );
+    }
+    // 编码不可逆（例如 GBK 文件里出现 emoji）：拒绝写盘，宁可报错也不落一坨乱码；
+    // 有损文件走 encode_lossy，把占位字符原样还原成原始字节。
+    let encoded = if existing_lossy {
+        crate::core::text_codec::encode_lossy(text, eol, bom)
+    } else {
+        match crate::core::text_codec::encode(text, encoding, eol, bom) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return fail_code(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "E_ENCODING",
+                    err.message(),
+                );
+            }
         }
     };
 
@@ -933,27 +959,23 @@ pub async fn write_text(
         "encoding": encoding.as_str(),
         "encoding_label": encoding.label(),
         "eol_type": eol.as_str(),
-        "has_bom": bom && encoding != crate::core::text_codec::TextEncoding::Gbk,
+        "has_bom": bom && encoding != TextEncoding::Gbk,
+        // 保存后仍含占位字符（保留的原始字节）则为 true；全部删掉后变回普通 UTF-8
+        "lossy": existing_lossy
+            && text
+                .chars()
+                .any(crate::core::text_codec::is_lossy_placeholder),
     }))
     .into_response()
 }
 
-/// 现有文件的（编码, 换行, BOM）；读不出来或解不出来时退回 UTF-8 / LF / 无 BOM。
+/// 现有文件的解码快照（含 lossy 标记）；读不出来或解不出来时返回 `None`，
+/// 调用方按 UTF-8 / LF / 无 BOM 兜底。
 async fn read_style_snapshot(
     path: &std::path::Path,
-) -> (
-    crate::core::text_codec::TextEncoding,
-    crate::core::text_codec::Eol,
-    bool,
-) {
-    use crate::core::text_codec::{Eol, TextEncoding};
-    match tokio::fs::read(path).await {
-        Ok(bytes) => match crate::core::text_codec::decode(&bytes) {
-            Ok(decoded) => (decoded.encoding, decoded.eol, decoded.has_bom),
-            Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
-        },
-        Err(_) => (TextEncoding::Utf8, Eol::Lf, false),
-    }
+) -> Option<crate::core::text_codec::DecodedText> {
+    let bytes = tokio::fs::read(path).await.ok()?;
+    crate::core::text_codec::decode_for_editor(&bytes).ok()
 }
 
 /// 配置快照（属性页探测视频分辨率时需要 `media.ffmpeg_path`）。

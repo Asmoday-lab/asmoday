@@ -1258,6 +1258,8 @@ interface EditorState {
   hasBom: boolean
   /** 原文混用 LF 与 CRLF（后端按多数派定风格，保存后统一） */
   mixedEol: boolean
+  /** 含无法按 UTF-8 解码的字节：以 `\xNN` 占位显示，保存时未改动字节原样保留 */
+  lossy: boolean
   readonly: boolean
 }
 
@@ -2038,6 +2040,7 @@ async function openEditor(entry: EntryInfo) {
     eolOriginal: 'lf',
     hasBom: false,
     mixedEol: false,
+    lossy: false,
     readonly: false,
   }
   const opened = entry.path
@@ -2055,6 +2058,7 @@ async function openEditor(entry: EntryInfo) {
     state.eolOriginal = file.eol_type
     state.hasBom = file.has_bom
     state.mixedEol = file.mixed_eol
+    state.lossy = file.lossy
     state.readonly = file.readonly
   } catch (err) {
     const info = describe(err)
@@ -2102,6 +2106,7 @@ async function saveEditor(): Promise<boolean> {
     state.eolOriginal = result.eol_type
     state.hasBom = result.has_bom
     state.mixedEol = false
+    state.lossy = result.lossy
     showToast(t('files.editor.saved'))
     // 目录里的体积/时间需要刷新
     if (listing.value) {
@@ -2754,6 +2759,14 @@ onBeforeUnmount(() => {
         </nav>
 
         <p
+          v-if="editor.lossy"
+          class="shrink-0 border-b border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs fg-warn"
+          data-testid="editor-lossy-notice"
+        >
+          {{ t('files.editor.lossyNotice') }}
+        </p>
+
+        <p
           v-if="editor.error"
           class="shrink-0 border-b border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs fg-danger"
         >
@@ -2805,6 +2818,9 @@ onBeforeUnmount(() => {
           </button>
           <span v-if="editor.mixedEol" class="fg-warn">
             {{ t('files.editor.meta.mixed', { eol: eolLabel(editor.eol) }) }}
+          </span>
+          <span v-if="editor.lossy" class="fg-warn" data-testid="editor-lossy-status">
+            {{ t('files.editor.meta.lossy') }}
           </span>
           <span v-if="editor.readonly" class="ml-auto">{{ t('files.editor.meta.readonly') }}</span>
 

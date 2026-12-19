@@ -118,6 +118,9 @@ pub struct DecodedText {
     pub has_bom: bool,
     /// 原文同时存在两种换行符（保存后会统一成 `eol`）
     pub mixed_eol: bool,
+    /// 原文含无法按 UTF-8 / GBK 严格解码的字节，已逐字节映射成 U+F0000 + byte
+    /// 占位字符；回写必须走 [`encode_lossy`]
+    pub lossy: bool,
 }
 
 /// 编解码失败：一律在写盘前抛出，不允许「尽力而为」地写坏文件。
@@ -197,6 +200,78 @@ pub fn decode(bytes: &[u8]) -> Result<DecodedText, CodecError> {
     Ok(finish(text.into_owned(), TextEncoding::Gbk, false))
 }
 
+/// 编辑器打开用的解码：严格 [`decode`] 优先；若 UTF-8 与 GBK/GB18030 都解不干净
+/// （例如 zsh 历史里混入的截断多字节、损坏字节），则逐字节占位无损打开。
+///
+/// 把每个无法解码的原始字节映射成 `U+F0000 + byte`（Unicode 平面 15 私用区，
+/// 正常文本不会出现），前端渲染成 `\xNN` 标签；保存时 [`encode_lossy`] 原样
+/// 还原回字节。不同于有损替换成 `U+FFFD`（那会把原字节写坏），这里未改动的
+/// 字节保持字节级不变。含 NUL 的二进制仍按 [`CodecError::Binary`] 拒绝。
+pub fn decode_for_editor(bytes: &[u8]) -> Result<DecodedText, CodecError> {
+    match decode(bytes) {
+        Ok(decoded) => Ok(decoded),
+        Err(CodecError::Binary) => Err(CodecError::Binary),
+        Err(_) => decode_lossy(bytes),
+    }
+}
+
+fn decode_lossy(bytes: &[u8]) -> Result<DecodedText, CodecError> {
+    if bytes.contains(&0u8) {
+        return Err(CodecError::Binary);
+    }
+    let (body, has_bom) = match bytes.strip_prefix(TextEncoding::Utf8.bom_bytes()) {
+        Some(rest) => (rest, true),
+        None => (bytes, false),
+    };
+    let mut text = String::with_capacity(body.len());
+    let mut rest = body;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                text.push_str(valid);
+                break;
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                text.push_str(
+                    std::str::from_utf8(&rest[..valid_up_to]).expect("valid_up_to 之前必合法"),
+                );
+                let bad_end = match err.error_len() {
+                    Some(len) => valid_up_to + len,
+                    None => rest.len(),
+                };
+                for &byte in &rest[valid_up_to..bad_end] {
+                    text.push(lossy_placeholder(byte));
+                }
+                rest = &rest[bad_end..];
+            }
+        }
+    }
+    let mut decoded = finish(text, TextEncoding::Utf8, has_bom);
+    decoded.lossy = true;
+    Ok(decoded)
+}
+
+/// 占位字符基数：U+F0000–U+F00FF，每个无法解码的原始字节对应一个码位。
+const LOSSY_PLACEHOLDER_BASE: u32 = 0xF0000;
+
+fn lossy_placeholder(byte: u8) -> char {
+    char::from_u32(LOSSY_PLACEHOLDER_BASE + u32::from(byte)).expect("私用区码位恒合法")
+}
+
+/// 是否为有损打开时的原始字节占位字符。
+pub fn is_lossy_placeholder(ch: char) -> bool {
+    let code = ch as u32;
+    (LOSSY_PLACEHOLDER_BASE..=LOSSY_PLACEHOLDER_BASE + 0xFF).contains(&code)
+}
+
+fn lossy_placeholder_byte(ch: char) -> Option<u8> {
+    let code = ch as u32;
+    (LOSSY_PLACEHOLDER_BASE..=LOSSY_PLACEHOLDER_BASE + 0xFF)
+        .contains(&code)
+        .then(|| (code - LOSSY_PLACEHOLDER_BASE) as u8)
+}
+
 fn decode_utf16(body: &[u8], encoding: TextEncoding) -> Result<String, CodecError> {
     // 手写而非 encoding_rs：后者对 UTF-16 的编码方向支持不完整（输出会退化成
     // 单字节），解码方向也因此统一自己实现，避免两个方向行为不一致。
@@ -230,6 +305,7 @@ fn finish(text: String, encoding: TextEncoding, has_bom: bool) -> DecodedText {
         eol,
         has_bom,
         mixed_eol,
+        lossy: false,
     }
 }
 
@@ -319,6 +395,30 @@ pub fn encode(
     }
     out.extend_from_slice(encoded.as_ref());
     Ok(out)
+}
+
+/// 有损打开（[`decode_for_editor`] 返回 `lossy = true`）的文件回写：
+/// 占位字符还原成原始字节，其余字符按 UTF-8 写出；换行与 BOM 规则同 [`encode`]。
+///
+/// 未改动的占位字符原样落回原字节，只有用户真正编辑的位置才变化。注意不能
+/// 对含占位字符的正文直接调 [`encode`]（那会把占位字符编码成它自己的 UTF-8）。
+pub fn encode_lossy(text: &str, eol: Eol, bom: bool) -> Vec<u8> {
+    let lf = normalize_eol(text);
+    let mut out = Vec::with_capacity(lf.len() + 3);
+    if bom {
+        out.extend_from_slice(TextEncoding::Utf8.bom_bytes());
+    }
+    let mut buf = [0u8; 4];
+    for ch in lf.chars() {
+        if let Some(byte) = lossy_placeholder_byte(ch) {
+            out.push(byte);
+        } else if ch == '\n' && eol == Eol::Crlf {
+            out.extend_from_slice(b"\r\n");
+        } else {
+            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+        }
+    }
+    out
 }
 
 /// 找出目标编码表示不了的字符（去重、最多 8 个，仅用于错误提示）
@@ -467,6 +567,102 @@ mod tests {
     fn binary_content_is_rejected() {
         assert_eq!(
             decode(b"\x00\x01\x02binary").unwrap_err(),
+            CodecError::Binary
+        );
+    }
+
+    fn ph(byte: u8) -> char {
+        char::from_u32(LOSSY_PLACEHOLDER_BASE + u32::from(byte)).expect("占位字符")
+    }
+
+    #[test]
+    fn strict_decode_rejects_undecodable_bytes() {
+        // 类似 zsh 历史里混入的坏字节：UTF-8 与 GBK 都不能严格解码
+        let raw = b"line1\n\xff\xfe broken \xe4\xb8\xad\xff\n";
+        assert_eq!(decode(raw).unwrap_err(), CodecError::UnknownEncoding);
+    }
+
+    #[test]
+    fn editor_decode_maps_bad_bytes_to_placeholders_losslessly() {
+        let raw = b"line1\n\xff\xfe broken \xe4\xb8\xad\xff\n";
+        let decoded = decode_for_editor(raw).expect("占位打开");
+        assert!(decoded.lossy);
+        assert_eq!(decoded.encoding, TextEncoding::Utf8);
+        assert!(!decoded.has_bom);
+        assert_eq!(decoded.eol, Eol::Lf);
+        assert_eq!(
+            decoded.text,
+            format!("line1\n{}{} broken 中{}\n", ph(0xff), ph(0xfe), ph(0xff))
+        );
+        // 原样保存（未编辑）必须逐字节还原原文
+        assert_eq!(
+            encode_lossy(&decoded.text, decoded.eol, decoded.has_bom),
+            raw
+        );
+        // 合法的中文 UTF-8 片段不能被当成坏字节拆掉
+        assert!(decoded.text.contains('中'));
+    }
+
+    #[test]
+    fn editor_decode_handles_truncated_tail() {
+        // 末尾被截断的多字节序列（单字节 0xE4 按 UTF-8 与 GBK 都解不完整）：
+        // 占位保留，不能吞掉或替换成 �
+        let raw = b"ok\n\xe4";
+        let decoded = decode_for_editor(raw).expect("截断尾部占位");
+        assert!(decoded.lossy);
+        assert_eq!(decoded.text, format!("ok\n{}", ph(0xe4)));
+        assert_eq!(
+            encode_lossy(&decoded.text, decoded.eol, decoded.has_bom),
+            raw
+        );
+    }
+
+    #[test]
+    fn lossy_edit_changes_only_edited_part() {
+        let raw = b"a\xffb\xfec\n";
+        let decoded = decode_for_editor(raw).expect("占位打开");
+        let edited = decoded.text.replacen("b", "B", 1);
+        let saved = encode_lossy(&edited, decoded.eol, decoded.has_bom);
+        assert_eq!(saved, b"a\xffB\xfec\n");
+
+        // 用户删掉全部占位字符后落盘就是合法 UTF-8，不再有损
+        let cleaned: String = decoded
+            .text
+            .chars()
+            .filter(|&ch| !is_lossy_placeholder(ch))
+            .collect();
+        let saved = encode_lossy(&cleaned, decoded.eol, decoded.has_bom);
+        assert_eq!(saved, b"abc\n");
+        let reopened = decode_for_editor(&saved).expect("合法 utf8");
+        assert!(!reopened.lossy);
+        assert_eq!(reopened.text, "abc\n");
+    }
+
+    #[test]
+    fn lossy_decode_preserves_utf8_bom_and_crlf() {
+        let raw = b"\xEF\xBB\xBFline1\r\n\xff\r\nline2\r\n";
+        let decoded = decode_for_editor(raw).expect("有损 BOM");
+        assert!(decoded.lossy);
+        assert!(decoded.has_bom);
+        assert_eq!(decoded.encoding, TextEncoding::Utf8);
+        assert_eq!(decoded.eol, Eol::Crlf);
+        assert_eq!(decoded.text, format!("line1\n{}\nline2\n", ph(0xff)));
+        assert_eq!(
+            encode_lossy(&decoded.text, decoded.eol, decoded.has_bom),
+            raw
+        );
+    }
+
+    #[test]
+    fn normal_text_and_binary_paths_are_unchanged() {
+        let plain = decode_for_editor(b"plain\n").expect("utf8");
+        assert!(!plain.lossy);
+        let raw = [GBK_ZHONGWEN, b"\n"].concat();
+        let gbk = decode_for_editor(&raw).expect("gbk");
+        assert!(!gbk.lossy);
+        assert_eq!(gbk.encoding, TextEncoding::Gbk);
+        assert_eq!(
+            decode_for_editor(b"\x00\x01\x02binary").unwrap_err(),
             CodecError::Binary
         );
     }

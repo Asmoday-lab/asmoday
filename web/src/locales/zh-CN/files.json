@@ -77,6 +77,7 @@
     "confirmCloseHint": "可以先把这次修改存下来，也可以直接放弃。",
     "saveClose": "保存更改",
     "discard": "放弃修改",
+    "lossyNotice": "文件含无法按 UTF-8 解码的字节，已用 \\xNN 标出；可正常编辑，保存时未改动的原始字节会原样写回。",
     "fontSmaller": "缩小字号",
     "fontLarger": "放大字号",
     "fontReset": "恢复默认字号",
@@ -87,6 +88,7 @@
       "toUtf8": "转为 UTF-8",
       "bomHint": "文件带 UTF-8 BOM，保存时会原样保留",
       "mixed": "原文换行符混用，保存后统一为 {eol}",
+      "lossy": "含无法解码字节 · 原样保留",
       "readonly": "只读挂载点"
     },
     "menu": {
