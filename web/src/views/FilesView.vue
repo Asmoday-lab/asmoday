@@ -2163,18 +2163,55 @@ function isFolderEntry(entry: EntryInfo): boolean {
   return entry.is_dir || linkToDir(entry)
 }
 
-/**
- * 文件管理列表统一使用简约线条图标：
- * - 文件夹 / 指向目录的软链接 → folder（软链接另叠箭头角标）
- * - 其余文件一律 → file；不再按类型换成 gallery / video / audio / archive / fileText，
- *   缩略图只给真正能出图的图片/视频，避免同目录里图标五花八门
- */
-function iconFor(entry: EntryInfo) {
-  return isFolderEntry(entry) ? 'folder' : 'file'
+/** FileBrowser 风格：按扩展名 / 类型区分图标，文件夹用实心彩色图标 */
+const FONT_EXTS = new Set(['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot'])
+const SHELL_EXTS = new Set(['sh', 'bash', 'zsh', 'fish', 'ksh', 'csh', 'bat', 'cmd', 'ps1'])
+const CODE_EXTS = new Set([
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
+  'py', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'java', 'kt', 'kts',
+  'rb', 'php', 'lua', 'pl', 'sql', 'css', 'scss', 'less', 'html', 'htm',
+  'json', 'yaml', 'yml', 'toml', 'xml',
+])
+const DOC_EXTS = new Set([
+  'txt', 'md', 'markdown', 'rst', 'log', 'properties', 'conf', 'cfg', 'ini', 'env', 'csv', 'tsv',
+])
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
 }
 
-/** 统一单色线条：不再按类型上黄/蓝/紫/绿/橙/靛，保持界面安静一致 */
-function toneFor(_entry: EntryInfo) {
+function iconFor(entry: EntryInfo): IconName {
+  // 软链接指向目录时也按文件夹渲染，箭头角标在模板里叠
+  if (isFolderEntry(entry)) return 'folder'
+
+  const ext = extensionOf(entry.name)
+  if (ext === '') return 'file'
+  if (FONT_EXTS.has(ext)) return 'font'
+  if (SHELL_EXTS.has(ext)) return 'terminal'
+  if (CODE_EXTS.has(ext)) return 'code'
+  if (DOC_EXTS.has(ext)) return 'fileText'
+
+  switch (entry.kind) {
+    case 'image':
+      return 'gallery'
+    case 'video':
+      return 'video'
+    case 'audio':
+      return 'audio'
+    case 'archive':
+      return 'archive'
+    case 'text':
+      return 'fileText'
+    default:
+      return 'file'
+  }
+}
+
+/** 文件夹走实心蓝色（FileBrowser 参考稿），文件图标保持中性色；断链整体降透明度 */
+function toneFor(entry: EntryInfo) {
+  if (linkBroken(entry)) return 'text-muted'
+  if (isFolderEntry(entry)) return 'fg-folder'
   return 'text-muted'
 }
 
@@ -3415,8 +3452,8 @@ onBeforeUnmount(() => {
               <!-- 网格：FileBrowser mosaic 同款横卡——左缩略图盒 + 右名称 -->
               <template v-if="viewMode === 'grid'">
                 <span
-                  class="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-elevated/60 transition-transform group-hover:scale-105"
-                  :class="toneFor(entry)"
+                  class="relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-lg transition-transform group-hover:scale-105"
+                  :class="[toneFor(entry), hasThumb(entry) && !thumbFailed.has(entry.path) ? 'bg-elevated/60' : '']"
                 >
                   <img
                     v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
@@ -3427,7 +3464,7 @@ onBeforeUnmount(() => {
                     draggable="false"
                     @error="markThumbFailed(entry.path)"
                   />
-                  <AppIcon v-else :name="iconFor(entry)" :size="30" />
+                  <AppIcon v-else :name="iconFor(entry)" :size="30" :filled="isFolderEntry(entry)" />
                   <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
                   <span
                     v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3480,7 +3517,7 @@ onBeforeUnmount(() => {
                   class="absolute inset-0 grid place-items-center"
                   :class="toneFor(entry)"
                 >
-                  <AppIcon :name="iconFor(entry)" :size="40" />
+                  <AppIcon :name="iconFor(entry)" :size="40" :filled="isFolderEntry(entry)" />
                 </span>
                 <span
                   v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
@@ -3589,7 +3626,7 @@ onBeforeUnmount(() => {
                   :alt="entry.name"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="14" />
+                <AppIcon v-else :name="iconFor(entry)" :size="14" :filled="isFolderEntry(entry)" />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"

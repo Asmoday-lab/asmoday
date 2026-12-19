@@ -30,6 +30,7 @@
   --tone-warn: #fbbf24;
   --tone-ok: #34d399;
   --tone-info: #38bdf8;
+  --tone-folder: #60a5fa;
   --tone-video: #a78bfa;
   --tone-audio: #34d399;
   --tone-archive: #fb923c;
@@ -76,6 +77,7 @@
   --tone-warn: #b45309;
   --tone-ok: #059669;
   --tone-info: #0284c7;
+  --tone-folder: #2563eb;
   --tone-video: #7c3aed;
   --tone-audio: #059669;
   --tone-archive: #c2410c;
@@ -96,6 +98,9 @@
 }
 .fg-info {
   color: var(--tone-info);
+}
+.fg-folder {
+  color: var(--tone-folder);
 }
 .fg-video {
   color: var(--tone-video);
