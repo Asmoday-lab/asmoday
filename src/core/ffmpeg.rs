@@ -90,8 +90,6 @@ pub enum FfmpegSource {
     Env,
     /// 系统 PATH
     Path,
-    /// 没找到
-    None,
 }
 
 impl FfmpegSource {
@@ -100,7 +98,6 @@ impl FfmpegSource {
             FfmpegSource::Config => "config",
             FfmpegSource::Env => "env",
             FfmpegSource::Path => "path",
-            FfmpegSource::None => "none",
         }
     }
 }

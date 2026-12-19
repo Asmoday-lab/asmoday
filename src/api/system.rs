@@ -23,7 +23,6 @@ use serde_json::json;
 
 use super::auth::AdminUser;
 use crate::AppState;
-use crate::core::media_tools::ToolKind;
 use crate::core::{ffmpeg, fs, fs_ops, media_index, media_tools, path_guard, thumbnail};
 
 /// 批量重建缩略图的进度（进程内单份，重启即清零）
@@ -84,43 +83,48 @@ const PREHEAT_WIDTH: u32 = 400;
 /// 设置页只有一个「工具路径」，所以状态也只要一个接口：它告诉前端
 /// 谁在处理封面（`cover`）、FFmpeg 是否可用（`ffmpeg`，决定 WebP），
 /// 以及填进去的那条路径到底是什么工具（`explicit`）。
-pub async fn media_tools_status(State(state): State<AppState>) -> Response {
+pub async fn media_tools_status(State(state): State<AppState>, _admin: AdminUser) -> Response {
+    Json(media_tools_status_body(&state).await).into_response()
+}
+
+/// 探测结果体（测试接口空路径时直接复用，不再重复校验管理员）。
+async fn media_tools_status_body(state: &AppState) -> serde_json::Value {
     let tools = {
         let config = state.config.read().await;
         media_tools::resolve(&config.media)
     };
 
-    let explicit = match tools.explicit.clone() {
-        Some(tool) => probe_explicit(tool).await,
-        None => serde_json::Value::Null,
+    // 显式路径与生效路径通常是同一个文件：只探测一次，避免一次请求里把
+    // `-version` / `-encoders` 重复跑两三遍（每次最多 5s 超时）。
+    let explicit_probe = match &tools.explicit {
+        Some(tool) => Some(probe_binary(tool.path.clone()).await),
+        None => None,
+    };
+    let explicit = match (&tools.explicit, &explicit_probe) {
+        (Some(tool), Some(result)) => probe_body(&tool.path, tool.source, result, "invalid", true),
+        _ => serde_json::Value::Null,
     };
 
-    let ffmpeg_body = {
-        let source = match &tools.ffmpeg {
-            Some(bin) => tools.source_of(bin),
-            None => ffmpeg::FfmpegSource::None,
-        };
-        probe(tools.ffmpeg.clone(), source).await
-    };
-
-    let cover = match tools.cover() {
-        Some((kind, bin)) => {
-            let bin = bin.to_path_buf();
-            let source = tools.source_of(&bin);
-            probe_kind(kind, bin, source).await
+    let (ffmpeg_body, cover) = match &tools.ffmpeg {
+        Some(bin) => {
+            let source = tools.source_of(bin);
+            let result = match (&tools.explicit, &explicit_probe) {
+                (Some(tool), Some(result)) if tool.path == *bin => result.clone(),
+                _ => probe_binary(bin.clone()).await,
+            };
+            (
+                probe_body(bin, source, &result, "missing", false),
+                probe_body(bin, source, &result, "missing", true),
+            )
         }
-        None => serde_json::Value::Null,
+        None => (missing_body("none"), serde_json::Value::Null),
     };
 
-    (
-        StatusCode::OK,
-        Json(json!({
-            "explicit": explicit,
-            "cover": cover,
-            "ffmpeg": ffmpeg_body,
-        })),
-    )
-        .into_response()
+    json!({
+        "explicit": explicit,
+        "cover": cover,
+        "ffmpeg": ffmpeg_body,
+    })
 }
 
 #[derive(Deserialize)]
@@ -141,117 +145,83 @@ pub async fn test_media_tool(
     let path = body.map(|Json(payload)| payload.path).unwrap_or_default();
     if path.trim().is_empty() {
         // 空路径等价于「测当前生效的那个」
-        return media_tools_status(State(state)).await;
+        return Json(media_tools_status_body(&state).await).into_response();
     }
 
     let bin = media_tools::resolve_input(&path);
-    let probe_path = bin.clone();
-    let (kind, version) = tokio::task::spawn_blocking(move || {
-        let kind = media_tools::detect(&probe_path);
-        let version = match kind {
-            Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
-            None => None,
-        };
-        (kind, version)
-    })
-    .await
-    .unwrap_or((None, None));
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "status": if kind.is_some() { "ok" } else { "invalid" },
-            "kind": kind.map(|kind| kind.as_str()),
-            "version": version,
-            "path": bin.display().to_string(),
-            "source": "config",
-        })),
-    )
-        .into_response()
+    let result = probe_binary(bin.clone()).await;
+    Json(probe_body(
+        &bin,
+        ffmpeg::FfmpegSource::Config,
+        &result,
+        "invalid",
+        true,
+    ))
+    .into_response()
 }
 
-/// 探测显式路径：先认身份，再取版本；认不出来就是「该路径不可用」。
-async fn probe_explicit(tool: media_tools::ExplicitTool) -> serde_json::Value {
-    let probe_path = tool.path.clone();
-    let (kind, version) = tokio::task::spawn_blocking(move || {
-        let kind = media_tools::detect(&probe_path);
-        let version = match kind {
-            Some(ToolKind::Ffmpeg) => ffmpeg::probe_version(&probe_path),
-            None => None,
-        };
-        (kind, version)
-    })
-    .await
-    .unwrap_or((None, None));
-
-    json!({
-        "status": if kind.is_some() { "ok" } else { "invalid" },
-        "kind": kind.map(|kind| kind.as_str()),
-        "version": version,
-        "path": tool.path.display().to_string(),
-        "source": tool.source.as_str(),
-    })
+/// 一次探测的结果（版本号 + WebP 编码能力）；同一路径的多次查询共用一份。
+#[derive(Debug, Clone, Default)]
+struct ProbeResult {
+    version: Option<String>,
+    webp_support: bool,
 }
 
-/// 探测工具并附上身份，供 `cover` 复用同一套结构。
-async fn probe_kind(
-    kind: ToolKind,
-    bin: PathBuf,
+/// 在阻塞线程里探测一个可执行文件：先取版本号，拿不到就不必再跑 `-encoders`。
+async fn probe_binary(bin: PathBuf) -> ProbeResult {
+    tokio::task::spawn_blocking(move || {
+        let version = ffmpeg::probe_version(&bin);
+        let webp_support = match version {
+            Some(_) => ffmpeg::probe_capabilities(&bin).webp,
+            None => false,
+        };
+        ProbeResult {
+            version,
+            webp_support,
+        }
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// 拼出前端约定的探测结构。
+///
+/// `missing_status`：探测成功固定为 `ok`，失败时由调用方决定报 `invalid`
+/// （显式填的路径不是 FFmpeg）还是 `missing`（生效路径/自动探测找不到）。
+/// `with_kind` 给 `explicit` / `cover` / 测试结果补上 `kind` 身份字段。
+fn probe_body(
+    bin: &Path,
     source: ffmpeg::FfmpegSource,
+    result: &ProbeResult,
+    missing_status: &str,
+    with_kind: bool,
 ) -> serde_json::Value {
-    let mut body = probe(Some(bin), source).await;
-    if let Some(map) = body.as_object_mut() {
-        map.insert("kind".to_string(), json!(kind.as_str()));
+    let ok = result.version.is_some();
+    let mut body = json!({
+        "status": if ok { "ok" } else { missing_status },
+        "version": result.version,
+        "path": bin.display().to_string(),
+        "source": source.as_str(),
+        "webp_support": result.webp_support,
+    });
+    if with_kind && let Some(map) = body.as_object_mut() {
+        map.insert(
+            "kind".to_string(),
+            if ok { json!("ffmpeg") } else { json!(null) },
+        );
     }
     body
 }
 
-/// 在阻塞线程里跑 `-version` / `-encoders`，把结果拼成前端约定的结构。
-///
-/// `webp_support` 决定缩略图与视频封面能否输出 WebP（设计文档 3.4 / 3.5）。
-async fn probe(
-    path: Option<std::path::PathBuf>,
-    source: ffmpeg::FfmpegSource,
-) -> serde_json::Value {
-    let Some(bin) = path else {
-        return json!({
-            "status": "missing",
-            "version": null,
-            "path": null,
-            "source": source.as_str(),
-            "webp_support": false,
-        });
-    };
-
-    let probe_path = bin.clone();
-    let (version, caps) = tokio::task::spawn_blocking(move || {
-        let version = ffmpeg::probe_version(&probe_path);
-        // 探测不到版本就不必再跑一次 -encoders
-        let caps = match version {
-            Some(_) => ffmpeg::probe_capabilities(&probe_path),
-            None => ffmpeg::Capabilities::default(),
-        };
-        (version, caps)
+/// 连路径都没有时的缺省结构（`ffmpeg_body` / `cover` 的未探测分支）。
+fn missing_body(source: &str) -> serde_json::Value {
+    json!({
+        "status": "missing",
+        "version": null,
+        "path": null,
+        "source": source,
+        "webp_support": false,
     })
-    .await
-    .unwrap_or((None, ffmpeg::Capabilities::default()));
-
-    match version {
-        Some(version) => json!({
-            "status": "ok",
-            "version": version,
-            "path": bin.display().to_string(),
-            "source": source.as_str(),
-            "webp_support": caps.webp,
-        }),
-        None => json!({
-            "status": "missing",
-            "version": null,
-            "path": bin.display().to_string(),
-            "source": source.as_str(),
-            "webp_support": false,
-        }),
-    }
 }
 
 // ---------------------------------------------------------------------------

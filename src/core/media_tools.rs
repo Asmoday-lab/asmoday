@@ -7,27 +7,12 @@
 //! FFmpeg 负责 WebP 编码与视频封面截取。
 //!
 //! 本模块**不执行任何子进程**：`/api/files/thumb` 每个请求都会调用它，探测留给
-//! 设置页的状态接口。
+//! 设置页的状态接口（见 `api::system::media_tools_status`）。
 
 use std::path::{Path, PathBuf};
 
 use crate::core::config::MediaConfig;
 use crate::core::ffmpeg::{self, FfmpegSource};
-
-/// 工具身份。枚举让 `/api/system/media-tools` 的 `kind` 字段保持结构化，
-/// 前端无需在每次请求里猜字符串。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToolKind {
-    Ffmpeg,
-}
-
-impl ToolKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ToolKind::Ffmpeg => "ffmpeg",
-        }
-    }
-}
 
 /// 显式指定的工具
 #[derive(Debug, Clone)]
@@ -46,11 +31,6 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// 返回封面工具及其路径。
-    pub fn cover(&self) -> Option<(ToolKind, &Path)> {
-        self.ffmpeg.as_deref().map(|bin| (ToolKind::Ffmpeg, bin))
-    }
-
     /// 某个路径的来源：显式指定的那条如实报告，其余都是 PATH 探测到的。
     pub fn source_of(&self, bin: &Path) -> FfmpegSource {
         match &self.explicit {
@@ -91,18 +71,6 @@ pub fn resolve_input(raw: &str) -> PathBuf {
         return hit;
     }
     path
-}
-
-/// 探测一个可执行文件是不是 FFmpeg；不是（或不可执行）返回 `None`。
-///
-/// 会启动子进程，只允许在状态 / 测试接口里调用，别放进缩略图热路径。
-pub fn detect(bin: &Path) -> Option<ToolKind> {
-    if !bin.is_file() {
-        return None;
-    }
-    ffmpeg::probe_version(bin)
-        .is_some()
-        .then_some(ToolKind::Ffmpeg)
 }
 
 /// 显式路径的来源：设置页 > 环境变量。
@@ -157,7 +125,9 @@ mod tests {
             Some(Path::new("C:/tools/ffmpeg.exe"))
         );
         assert!(tools.explicit.is_some());
-        assert_eq!(tools.cover().map(|(kind, _)| kind), Some(ToolKind::Ffmpeg));
+        let explicit = tools.explicit.as_ref().expect("显式路径应被记录");
+        assert_eq!(explicit.path, Path::new("C:/tools/ffmpeg.exe"));
+        assert_eq!(explicit.source, FfmpegSource::Config);
     }
 
     #[test]
