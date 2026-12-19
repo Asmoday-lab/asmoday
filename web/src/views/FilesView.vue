@@ -3551,31 +3551,33 @@ onBeforeUnmount(() => {
         <!-- 列表视图（定高虚拟列表）：FileBrowser 同款行布局——图标/缩略图 + 名称 + 大小 + 时间。
              表头与 VirtualList 包在 h-full flex-col 里：表头不参与滚动高度，
              否则「表头 40px + 列表 100%」撑破外层容器，出现内外双滚动条。
-             列宽比例对齐 FileBrowser：名称占大头，大小/时间各约 1/5 与 1/4 -->
+             列宽参照 FileBrowser：名称约 44%，大小 18% 居中，时间 26% 居中，
+             右侧留 12% 空白，避免「修改时间」贴到窗口边缘 -->
         <template v-else>
           <div class="flex h-full min-h-0 flex-col">
             <div
-              class="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 text-[12px] font-medium text-muted"
+              class="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 text-[12px] font-medium text-muted sm:pr-[12%]"
             >
               <span class="size-4 shrink-0" aria-hidden="true"></span>
-              <span class="size-5 shrink-0" aria-hidden="true"></span>
+              <span class="size-7 shrink-0" aria-hidden="true"></span>
               <span class="min-w-0 flex-1">{{ t('files.header.name') }}</span>
-              <span class="w-[20%] shrink-0 text-right">{{ t('files.header.size') }}</span>
-              <span class="hidden w-[24%] shrink-0 text-right sm:block">{{
+              <span class="w-[22%] shrink-0 text-center sm:w-[18%]">{{ t('files.header.size') }}</span>
+              <span class="hidden w-[26%] shrink-0 text-center sm:block">{{
                 t('files.header.time')
               }}</span>
             </div>
             <div class="min-h-0 flex-1">
               <VirtualList
                 :items="displayEntries"
-                :row-height="48"
+                :row-height="56"
                 :class="clearance"
                 @bottom="loadMore"
               >
-          <template #default="{ item: entry }">
+          <template #default="{ item: entry, index }">
             <div
-              class="entry-tile group flex h-full cursor-default items-center gap-2 border-t border-line/60 px-3 text-[13px] transition-colors hover:bg-elevated/60"
+              class="entry-tile group flex h-full cursor-default items-center gap-3 px-4 text-sm transition-colors hover:bg-elevated/60 sm:pr-[12%]"
               :class="[
+                index > 0 ? 'border-t border-line/60' : '',
                 selected === entry.path ? 'bg-accent-soft' : '',
                 selectMode && isSelected(entry.path) ? 'bg-accent-soft' : '',
                 dropTargetPath === entry.path ? 'bg-accent-soft ring-2 ring-inset ring-accent/40' : '',
@@ -3618,7 +3620,7 @@ onBeforeUnmount(() => {
               </span>
               <!-- 图标盒：图片/视频出真缩略图（与网格同源缓存），其余类型用类型图标 -->
               <span
-                class="relative grid size-5 shrink-0 place-items-center overflow-hidden rounded-lg"
+                class="relative grid size-7 shrink-0 place-items-center overflow-hidden rounded-lg"
                 :class="toneFor(entry)"
               >
                 <img
@@ -3628,7 +3630,7 @@ onBeforeUnmount(() => {
                   :alt="entry.name"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="16" filled />
+                <AppIcon v-else :name="iconFor(entry)" :size="22" filled />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3643,10 +3645,10 @@ onBeforeUnmount(() => {
                   {{ searchParent(entry) }}
                 </span>
               </span>
-              <span class="w-[20%] shrink-0 text-right text-muted whitespace-nowrap tabular-nums">
+              <span class="w-[22%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums sm:w-[18%]">
                 {{ isFolderEntry(entry) ? '—' : formatSize(entry.size) }}
               </span>
-              <span class="hidden w-[24%] shrink-0 text-right text-muted whitespace-nowrap tabular-nums sm:block">
+              <span class="hidden w-[26%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums sm:block">
                 {{ formatTime(entry.modified) }}
               </span>
               <button
