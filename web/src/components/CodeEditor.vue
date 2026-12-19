@@ -85,8 +85,11 @@ const LOSSY_BYTE_BASE = 0xf0000
 const LOSSY_BYTE_MAX = LOSSY_BYTE_BASE + 0xff
 
 class LossyByteWidget extends WidgetType {
-  constructor(readonly byte: number) {
+  readonly byte: number
+
+  constructor(byte: number) {
     super()
+    this.byte = byte
   }
 
   eq(other: WidgetType): boolean {
