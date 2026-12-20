@@ -2746,7 +2746,7 @@ useEventListener(window, 'keydown', onKey)
       <div v-else class="relative h-full min-h-0">
         <div
           ref="cinemaAllEl"
-          class="h-full overflow-y-auto px-4 py-4 pr-6 md:px-6 md:py-6 md:pr-9"
+          class="h-full overflow-y-auto pr-6 md:pr-9"
           data-testid="cinema-videos-all"
           @scroll.passive="onCinemaScroll"
         >
@@ -2769,14 +2769,14 @@ useEventListener(window, 'keydown', onKey)
             >
               <h2
                 v-if="block.group.label"
-                class="sticky top-0 z-10 flex items-baseline gap-2 bg-canvas/85 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:text-sm"
+                class="sticky top-0 z-10 flex items-baseline gap-2 bg-canvas/85 px-3 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:px-4 md:text-sm"
               >
                 {{ block.group.label }}
                 <span class="text-[11px] font-normal text-muted">
                   {{ t('gallery.cinema.albumItems', { count: block.group.items.length }) }}
                 </span>
               </h2>
-              <div class="flex flex-col gap-[3px]">
+              <div class="flex flex-col gap-[3px] px-1 md:px-2">
                 <div v-for="(row, rowIndex) in block.rows" :key="rowIndex" class="flex gap-[3px]">
                   <div
                     v-for="cell in row.cells"
