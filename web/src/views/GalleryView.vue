@@ -2750,13 +2750,6 @@ useEventListener(window, 'keydown', onKey)
           data-testid="cinema-videos-all"
           @scroll.passive="onCinemaScroll"
         >
-          <div class="mb-3 flex items-center justify-between">
-            <h1 class="text-xl font-bold text-ink md:text-2xl">{{ t('gallery.view.allVideos') }}</h1>
-            <span class="hidden text-sm text-muted md:block">
-              {{ t('gallery.cinema.count', { count: videos.length || counts.video }) }}
-            </span>
-          </div>
-
           <div v-if="videos.length === 0" class="grid h-full place-items-center text-center">
             <div>
               <span class="mb-3 inline-grid size-12 place-items-center rounded-full bg-elevated text-muted">
