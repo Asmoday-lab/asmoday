@@ -15,7 +15,7 @@
  */
 import '@videojs/html/video/player'
 import '@videojs/html/video/neutral-skin'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from './AppIcon.vue'
 import { subtitleUrl } from '../api/media'
@@ -173,7 +173,31 @@ onMounted(() => {
   // 但升级完成前也能直接查到，先挂一次，避免自动播放的第一声是 100%
   const element = root.value?.querySelector('video')
   if (element) attachVolume(element)
+  void nextTick(tuneFillBackdrop)
 })
+
+// 兼容模式会重建播放器；fill 也可能在组件复用时变化
+watch(
+  () => [props.fill, nativeFallback.value],
+  () => void nextTick(tuneFillBackdrop),
+  { flush: 'post' },
+)
+
+/**
+ * 灯箱铺满时接管 Video.js 的控制条背景：中性皮肤默认把整块播放器当成控制区，
+ * `--media-controls-gradient` 是从底 50% 到顶 20% 的全屏遮罩，画面会被整层压暗；
+ * 这里改成只贴底的柔和渐隐（约 160px 到全透明），既没有横向硬边，也不影响上半幅画面。
+ * 变量声明在皮肤 Shadow DOM 的 media-container 上，只能写到该元素的行内 style。
+ */
+function tuneFillBackdrop() {
+  if (!props.fill) return
+  const host = root.value?.querySelector('video-neutral-skin')
+  const skin = host?.shadowRoot?.querySelector<HTMLElement>('media-container')
+  skin?.style.setProperty(
+    '--media-controls-gradient',
+    'linear-gradient(to top, rgba(0,0,0,.82) 0px, rgba(0,0,0,.5) 64px, rgba(0,0,0,0) 160px)',
+  )
+}
 
 /** 快进退：v4.9.67 起由 J / L 或 Shift+←/→ 触发，←/→ 统一留给「上/下一项」 */
 function seekBy(seconds: number) {

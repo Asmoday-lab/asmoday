@@ -862,10 +862,12 @@ onBeforeUnmount(() => {
       <div
         v-if="total > 1"
         ref="stripEl"
-        class="lightbox-strip absolute inset-x-0 z-30 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden bg-gradient-to-t from-black/85 via-black/50 to-transparent px-3 pt-3 pb-3 transition-all duration-300"
+        class="lightbox-strip absolute inset-x-0 z-30 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3 pt-3 pb-3 transition-all duration-300"
         :class="[
           chrome ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0',
-          item.kind === 'video' ? 'bottom-[76px] h-[64px]' : 'bottom-0 h-[70px]',
+          item.kind === 'video'
+            ? 'bottom-[76px] h-[64px]'
+            : 'bottom-0 h-[70px] bg-gradient-to-t from-black/85 via-black/50 to-transparent',
         ]"
         style="padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px))"
         data-testid="lightbox-strip"
@@ -873,7 +875,16 @@ onBeforeUnmount(() => {
         @pointerleave="releaseHold"
         @wheel="onStripWheel"
       >
-        <div class="mx-auto flex min-w-max items-center gap-1.5 px-1">
+        <!-- 视频：缩略图收成居中的胶囊，不再铺一条横贯画面的渐变带（会切出横向硬边）；
+             底部的柔化交给播放器自己的控制区渐隐 -->
+        <div
+          class="mx-auto flex min-w-max items-center gap-1.5"
+          :class="
+            item.kind === 'video'
+              ? 'rounded-full bg-black/35 px-2 py-0.5 backdrop-blur-sm'
+              : 'px-1'
+          "
+        >
           <button
             v-for="(entry, index) in lightboxState.items"
             :key="entry.path"
