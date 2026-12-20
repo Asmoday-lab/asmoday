@@ -2205,7 +2205,7 @@ useEventListener(window, 'keydown', onKey)
       <div v-if="photoView === 'albums' && activeAlbum" class="flex h-full flex-col">
         <!-- 相册详情头（对齐 v2.9 交互）：返回 + 册名/册内路径 + 幻灯片，滚动时始终可见 -->
         <header
-          class="sticky top-0 z-10 flex shrink-0 items-center gap-3 border-b border-line bg-base/85 px-4 py-2 backdrop-blur md:px-6"
+          class="sticky top-0 z-10 flex shrink-0 items-center gap-3 border-b border-line bg-canvas/85 px-4 py-2 backdrop-blur md:px-6"
         >
           <button
             class="flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink"
@@ -2448,7 +2448,7 @@ useEventListener(window, 'keydown', onKey)
               <!-- 非时间排序时是扁平组（label 为空）：没有「哪一天」可言，标题整行不出现 -->
               <h2
                 v-if="block.group.label"
-                class="sticky top-0 z-10 flex items-baseline gap-2 bg-base/85 px-3 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:px-4 md:text-sm"
+                class="sticky top-0 z-10 flex items-baseline gap-2 bg-canvas/85 px-3 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:px-4 md:text-sm"
               >
                 {{ block.group.label }}
                 <span class="text-[11px] font-normal text-muted">
@@ -2554,7 +2554,7 @@ useEventListener(window, 'keydown', onKey)
       <!-- 文件夹详情 -->
       <div v-if="cinemaView === 'folders' && activeCinemaAlbum" class="flex h-full flex-col" data-testid="cinema-album">
         <header
-          class="sticky top-0 z-10 flex shrink-0 items-center gap-3 border-b border-line bg-base/85 px-4 py-2 backdrop-blur md:px-6"
+          class="sticky top-0 z-10 flex shrink-0 items-center gap-3 border-b border-line bg-canvas/85 px-4 py-2 backdrop-blur md:px-6"
         >
           <button
             class="flex shrink-0 items-center gap-0.5 rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink"
@@ -2776,7 +2776,7 @@ useEventListener(window, 'keydown', onKey)
             >
               <h2
                 v-if="block.group.label"
-                class="sticky top-0 z-10 flex items-baseline gap-2 bg-base/85 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:text-sm"
+                class="sticky top-0 z-10 flex items-baseline gap-2 bg-canvas/85 pt-2.5 pb-1.5 text-[13px] font-semibold text-ink backdrop-blur md:text-sm"
               >
                 {{ block.group.label }}
                 <span class="text-[11px] font-normal text-muted">

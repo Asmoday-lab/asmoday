@@ -2624,7 +2624,7 @@ onBeforeUnmount(() => {
     <!-- 单挂载点 replace 跳转期间的全屏遮罩：绝不闪一下卡片页（设计文档 8.1 防闪烁） -->
     <div
       v-if="redirecting"
-      class="absolute inset-0 z-40 grid place-items-center bg-base/85 backdrop-blur-sm"
+      class="absolute inset-0 z-40 grid place-items-center bg-canvas/85 backdrop-blur-sm"
       data-testid="files-redirecting"
     >
       <div class="flex items-center gap-2 text-xs text-muted">
