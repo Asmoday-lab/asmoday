@@ -189,7 +189,21 @@ function togglePlay() {
   else element.pause()
 }
 
-defineExpose({ seekBy, togglePlay })
+/**
+ * 把一次快捷键转交给 Video.js 的热键管线（执行动作并弹出自带 OSD）。
+ * 灯箱的全局监听在兜底时调用：焦点停在按钮上时 Video.js 会跳过 Space（避免抢
+ * 按钮激活），由这里补一次，播放/暂停图标提示才不会缺。返回是否被播放器接管。
+ */
+function pressHotkey(key: string): boolean {
+  const host = root.value?.querySelector('video-neutral-skin')
+  const container = host?.shadowRoot?.querySelector('media-container')
+  if (!container) return false
+  const event = new KeyboardEvent('keydown', { key, bubbles: false, cancelable: true })
+  container.dispatchEvent(event)
+  return event.defaultPrevented
+}
+
+defineExpose({ seekBy, togglePlay, pressHotkey })
 
 onBeforeUnmount(() => {
   detachVolume?.()
@@ -264,6 +278,20 @@ onBeforeUnmount(() => {
             </a>
           </video>
         </video-neutral-skin>
+
+        <!-- 灯箱快捷键统一走 Video.js 的输入动作管线：动作本身和自带 OSD（音量百分比、
+             快进退秒数、播放暂停图标）一起触发。target="document" 让焦点不在播放器里
+             （刚打开灯箱、点过工具栏/翻页按钮）时也生效；焦点在播放器内时皮肤自带热键
+             先处理并 preventDefault，document 这一份会自动跳过，不会重复执行。 -->
+        <media-hotkey target="document" keys="Space" action="togglePaused" />
+        <media-hotkey target="document" keys="k" action="togglePaused" />
+        <media-hotkey target="document" keys="m" action="toggleMuted" />
+        <media-hotkey target="document" keys="ArrowUp" action="volumeStep" />
+        <media-hotkey target="document" keys="ArrowDown" action="volumeStep" />
+        <media-hotkey target="document" keys="j" action="seekStep" :value="-10" />
+        <media-hotkey target="document" keys="l" action="seekStep" :value="10" />
+        <media-hotkey target="document" keys="Shift+ArrowLeft" action="seekStep" :value="-5" />
+        <media-hotkey target="document" keys="Shift+ArrowRight" action="seekStep" :value="5" />
       </video-player>
 
       <button

@@ -111,7 +111,7 @@
   "viewer": {
     "prev": "Previous (←)",
     "next": "Next (→)",
-    "videoKeys": "Video: ←/→ to switch, J / L or Shift+←/→ to seek, Space to pause",
+    "videoKeys": "Video: ←/→ to switch, ↑/↓ volume, M mute, J / L or Shift+←/→ to seek, Space to pause",
     "compatMode": "Compatibility mode (native player)",
     "compatModeHint": "Enable if playback fails; switching reloads the video",
     "close": "Close",

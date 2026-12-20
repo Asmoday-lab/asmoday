@@ -62,7 +62,11 @@ const thumbRefs = ref<Record<number, HTMLElement | null>>({})
 const stageEl = ref<HTMLElement | null>(null)
 const layerEl = ref<HTMLElement | null>(null)
 const imgEl = ref<HTMLImageElement | null>(null)
-const playerRef = ref<{ seekBy: (seconds: number) => void; togglePlay: () => void } | null>(null)
+const playerRef = ref<{
+  seekBy: (seconds: number) => void
+  togglePlay: () => void
+  pressHotkey: (key: string) => boolean
+} | null>(null)
 
 /** 原图固有尺寸（信息层用，缩略图打底阶段先空着） */
 const natural = ref<{ width: number; height: number } | null>(null)
@@ -334,12 +338,40 @@ const VOLUME_REPEAT_MS = 60
 const VOLUME_STEP = 0.05
 let lastRepeatAt = 0
 
+/**
+ * 视频的 ←/→ 只负责翻页：在捕获阶段先拦住，避免焦点在播放器内时
+ * Video.js 自带的 ←/→ 快进退热键先执行、同时翻页+快进。
+ * 快进退交给 Shift+←/→、J / L（走播放器热键，带秒数 OSD）。
+ */
+function onPagingKeyCapture(event: KeyboardEvent) {
+  if (!isOpen.value || item.value?.kind !== 'video') return
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.repeat) {
+    const now = Date.now()
+    if (now - lastRepeatAt < PAGE_REPEAT_MS) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      return
+    }
+    lastRepeatAt = now
+  } else {
+    lastRepeatAt = Date.now()
+  }
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  noteActivity()
+  stepLightbox(event.key === 'ArrowLeft' ? -1 : 1)
+}
+
 function onKey(event: KeyboardEvent) {
   if (!isOpen.value) return
   noteActivity()
   const isVideo = item.value?.kind === 'video'
   const paging = event.key === 'ArrowLeft' || event.key === 'ArrowRight'
   const volumeKey = isVideo && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+  // 视频的翻页已由捕获阶段消费，这里只处理图片翻页（避免同一次按键翻两页）
+  const mediaPaging = paging && !isVideo
 
   // 长按（键盘 auto-repeat）分两类处理：
   // - 离散动作（Esc / 空格 / k / 0 / ± ）只认首次按下：按住空格会在播放与暂停
@@ -347,11 +379,11 @@ function onKey(event: KeyboardEvent) {
   // - 翻页与调音量允许连发（长按连续翻页 / 连续加减音量是合理诉求），但要节流：
   //   翻页原速约 30ms 一次，一次长按能翻过几十张，解码根本跟不上，观感就是一串跳帧。
   if (event.repeat) {
-    if (!paging && !volumeKey) return
+    if (!mediaPaging && !volumeKey) return
     const now = Date.now()
-    if (now - lastRepeatAt < (paging ? PAGE_REPEAT_MS : VOLUME_REPEAT_MS)) return
+    if (now - lastRepeatAt < (mediaPaging ? PAGE_REPEAT_MS : VOLUME_REPEAT_MS)) return
     lastRepeatAt = now
-  } else if (paging || volumeKey) {
+  } else if (mediaPaging || volumeKey) {
     lastRepeatAt = Date.now()
   }
 
@@ -368,8 +400,8 @@ function onKey(event: KeyboardEvent) {
     return
   }
   if (volumeKey) {
-    // 焦点在播放器皮肤内时 Video.js 自带热键已经调过（并 preventDefault），
-    // 这里只兜底「焦点不在播放器里」的情况，避免同一次按键调两格
+    // 正常情况下 Video.js 的 document 热键已经调过音量并弹出百分比 OSD（并 preventDefault）；
+    // 这里只兜底原生播放器兼容模式 / 播放器未升级时的情况，避免同一次按键调两格
     if (event.defaultPrevented) return
     event.preventDefault()
     const delta = event.key === 'ArrowUp' ? VOLUME_STEP : -VOLUME_STEP
@@ -378,25 +410,39 @@ function onKey(event: KeyboardEvent) {
     volume.set(next)
     return
   }
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    const back = event.key === 'ArrowLeft'
-    // v4.9.67：←/→ 对图片与视频都是「上/下一项」，屏幕上的左右箭头也是这个语义。
-    // 播放器的快进退让给 Shift+←/→ 与 J / L（播放器惯例），不再和导航抢键。
-    if (isVideo && event.shiftKey) playerRef.value?.seekBy(back ? -5 : 5)
-    else stepLightbox(back ? -1 : 1)
+  if (isVideo && (event.key === 'm' || event.key === 'M')) {
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    volume.toggle()
+    return
+  }
+  if (isVideo && event.shiftKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    if (event.defaultPrevented) return
+    event.preventDefault()
+    playerRef.value?.seekBy(event.key === 'ArrowLeft' ? -5 : 5)
+    return
+  }
+  if (paging) {
+    if (isVideo) return
+    stepLightbox(event.key === 'ArrowLeft' ? -1 : 1)
     return
   }
   if (isVideo && (event.key === 'j' || event.key === 'J')) {
+    if (event.defaultPrevented) return
     playerRef.value?.seekBy(-10)
     return
   }
   if (isVideo && (event.key === 'l' || event.key === 'L')) {
+    if (event.defaultPrevented) return
     playerRef.value?.seekBy(10)
     return
   }
   if (isVideo && (event.key === ' ' || event.key === 'k')) {
+    if (event.defaultPrevented) return
     event.preventDefault()
-    playerRef.value?.togglePlay()
+    // 焦点停在按钮上时 Video.js 会跳过 Space（避免抢按钮激活），
+    // 转交给播放器热键管线补一次，播放/暂停的 OSD 才不会缺
+    if (!playerRef.value?.pressHotkey(event.key === ' ' ? ' ' : 'k')) playerRef.value?.togglePlay()
     return
   }
   if (item.value?.kind !== 'image') return
@@ -525,6 +571,7 @@ async function onMenuSelect(id: string) {
 const copiedPath = ref<string | null>(null)
 
 // 键盘导航：useEventListener 负责挂载/卸载成对处理（离开灯箱不会留下悬挂监听）
+useEventListener(window, 'keydown', onPagingKeyCapture, { capture: true })
 useEventListener(window, 'keydown', onKey)
 
 onBeforeUnmount(() => {

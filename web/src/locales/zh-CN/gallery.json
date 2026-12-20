@@ -111,7 +111,7 @@
   "viewer": {
     "prev": "上一项（←）",
     "next": "下一项（→）",
-    "videoKeys": "视频：←/→ 翻页，J / L 或 Shift+←/→ 快进退，空格暂停",
+    "videoKeys": "视频：←/→ 翻页，↑/↓ 音量，M 静音，J / L 或 Shift+←/→ 快进退，空格暂停",
     "compatMode": "兼容模式（原生播放器）",
     "compatModeHint": "播放器异常时开启；切换会重新载入视频",
     "close": "关闭",

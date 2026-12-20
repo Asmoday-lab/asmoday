@@ -9,7 +9,7 @@ import { defineConfig } from 'vite'
  * Vue 编译器默认把未知标签当组件解析并告警，这里显式声明。
  * 只列模板中真正用到的标签，避免误吞拼错的 Vue 组件。
  */
-const videoJsElements = new Set(['video-player', 'video-neutral-skin'])
+const videoJsElements = new Set(['video-player', 'video-neutral-skin', 'media-hotkey'])
 
 // 开发期后端地址：默认本机，可用 ASMODAY_DEV_API 指向局域网真机（如 mi5x）
 const API_TARGET = process.env.ASMODAY_DEV_API || 'http://127.0.0.1:4242'
