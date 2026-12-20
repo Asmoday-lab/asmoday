@@ -7,7 +7,7 @@ name: CI
 # 让 #[cfg(unix)] 的 socket option 回归测试也能跑到（Termux 端口误报复盘，2026-11-20）。
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/frontend-dedupe]
   pull_request:
     branches: [main]
   workflow_dispatch:
