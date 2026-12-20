@@ -56,6 +56,7 @@ import {
   stepEditorFont,
 } from '../composables/useEditorPrefs'
 import { useScrollLock } from '../composables/useScrollLock'
+import { useToast } from '../composables/useToast'
 import { useBackClose } from '../composables/useBackClose'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
 import { useDeferredLoading } from '../composables/useDeferredLoading'
@@ -208,18 +209,13 @@ const fileMenuItems = computed<ContextMenuItem[]>(() => {
   ]
   // 极客联动（设计文档 3.2.5）：「在此终端中打开」紧跟「打开」——要路径时直接进终端，
   // 比复制一串文本有用（v4.4.9 起移除了「复制相对/绝对路径」，只留图床直链）。
-  // 终端是权限位（v4.9.25）：无位用户不出现这一项
-  if (canTerminal.value) {
-    items.push({ id: 'terminal', label: t('files.menu.terminal'), icon: 'terminal' })
-  }
+  items.push({ id: 'terminal', label: t('files.menu.terminal'), icon: 'terminal' })
   // 目录也能下载：后端打包成流式 zip（v4.4.9）
   items.push({ id: 'download', label: t('files.menu.download'), icon: 'archive' })
-  // 分享/图床直链都是创建分享（v4.9.25 权限位）
-  if (canShare.value) {
-    items.push({ id: 'share', label: t('files.menu.share'), icon: 'share' })
-    if (entry.kind === 'image' && !isFolderEntry(entry)) {
-      items.push({ id: 'directLink', label: t('files.menu.directLink'), icon: 'link' })
-    }
+  // 分享/图床直链都是创建分享
+  items.push({ id: 'share', label: t('files.menu.share'), icon: 'share' })
+  if (entry.kind === 'image' && !isFolderEntry(entry)) {
+    items.push({ id: 'directLink', label: t('files.menu.directLink'), icon: 'link' })
   }
   items.push(
     {
@@ -337,24 +333,20 @@ const blankMenuItems = computed<ContextMenuItem[]>(() => {
       hint,
     })
   }
-  // 终端（v4.9.25 权限位）：有位的用户只读挂载点也能进去看
-  if (canTerminal.value) {
-    items.push({
-      id: 'terminal',
-      label: t('files.menu.terminal'),
-      icon: 'terminal',
-      divider: true,
-    })
-  }
+  // 终端：只读挂载点也能进去看
+  items.push({
+    id: 'terminal',
+    label: t('files.menu.terminal'),
+    icon: 'terminal',
+    divider: true,
+  })
   items.push({ id: 'refresh', label: t('files.toolbar.refresh'), icon: 'refresh' })
-  if (canSeeHidden.value) {
-    items.push({
-      id: 'hidden',
-      label: showHidden.value ? t('files.toolbar.hideHidden') : t('files.toolbar.showHidden'),
-      icon: showHidden.value ? 'eyeOff' : 'eye',
-      divider: true,
-    })
-  }
+  items.push({
+    id: 'hidden',
+    label: showHidden.value ? t('files.toolbar.hideHidden') : t('files.toolbar.showHidden'),
+    icon: showHidden.value ? 'eyeOff' : 'eye',
+    divider: true,
+  })
   if (displayEntries.value.length) {
     items.push({ id: 'selectAll', label: t('files.select.all'), icon: 'check' })
   }
@@ -615,14 +607,11 @@ const rootsImplicit = ref(false)
 const readonly = computed(() => listing.value?.readonly ?? false)
 // v4.9.25 权限位：无对应位的动作与只读同款置灰（后端仍会 403 兜底）
 // 单用户模型（v4.9.28）：登录即可写，唯一的限制来自挂载点自身的 readonly。
+// 分享 / 隐藏文件 / 终端不再有独立权限位（行为恒开启，不再保留恒真 computed）。
 const canWrite = computed(() => !readonly.value)
 const canRename = computed(() => !readonly.value)
 const canMoveCopy = computed(() => !readonly.value)
 const canDelete = computed(() => !readonly.value)
-// 分享 / 隐藏文件 / 终端不再有独立权限位
-const canShare = computed(() => true)
-const canSeeHidden = computed(() => true)
-const canTerminal = computed(() => true)
 /** 在线挂载点数量：1 个时跳过卡片页直达根目录（设计文档 3.2.1） */
 const onlineMounts = computed(() => roots.value.filter((root) => root.online))
 const singleMount = computed(() => onlineMounts.value.length === 1)
@@ -1269,7 +1258,7 @@ const metaMenu = ref(false)
 /** 只读预览面板（Markdown / CSV / PDF / 不支持格式） */
 const preview = ref<EntryInfo | null>(null)
 const editorLoading = ref(false)
-const toast = ref('')
+const { toast, showToast } = useToast(2200)
 /** 整屏编辑器根节点：手机软键盘弹出时靠它算出要让位的高度 */
 const editorShell = ref<HTMLElement | null>(null)
 
@@ -1412,13 +1401,6 @@ const editorCrumbs = computed(() => {
   }
   return result
 })
-
-function showToast(message: string) {
-  toast.value = message
-  window.setTimeout(() => {
-    if (toast.value === message) toast.value = ''
-  }, 2200)
-}
 
 function describe(err: unknown): { status: number; message: string } {
   if (err instanceof ApiError) return { status: err.status, message: err.message }
@@ -3266,7 +3248,6 @@ onBeforeUnmount(() => {
                   </div>
 
                   <button
-                    v-if="canSeeHidden"
                     class="touch-target grid size-8 shrink-0 place-items-center rounded-lg transition-colors"
                     :class="showHidden ? 'bg-accent-soft text-accent' : 'text-muted hover:bg-elevated hover:text-ink'"
                     :title="showHidden ? t('files.toolbar.hideHidden') : t('files.toolbar.showHidden')"

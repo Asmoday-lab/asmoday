@@ -1,6 +1,7 @@
 /** 分享与图床 API 客户端（设计文档 3.1 / 6） */
 
 import { ApiError, readApiError } from '../lib/errors'
+import { withBase } from '../lib/base'
 
 export interface ShareInfo {
   token: string
@@ -98,13 +99,23 @@ export const sharesApi = {
     return (await res.json()) as ShareListing
   },
 
-  /** 内联预览地址（图床直链本体） */
+  /**
+   * 内联预览/下载地址（图床直链本体）。会被直接放进 `<img src>` / 复制成外链，
+   * 不走 fetch 补丁，所以这里必须自己带部署前缀。
+   */
   rawUrl(token: string, options: { sub?: string; password?: string; download?: boolean } = {}): string {
     const params = new URLSearchParams()
     if (options.sub) params.set('sub', options.sub)
     if (options.password) params.set('password', options.password)
     const suffix = options.download ? 'download' : 'raw'
     const query = params.toString()
-    return `/api/public/share/${encodeURIComponent(token)}/${suffix}${query ? `?${query}` : ''}`
+    return withBase(
+      `/api/public/share/${encodeURIComponent(token)}/${suffix}${query ? `?${query}` : ''}`,
+    )
+  },
+
+  /** 公开分享页地址（相对路径，已带部署前缀；复制给访客时再拼 origin） */
+  pageUrl(token: string): string {
+    return withBase(`/s/${encodeURIComponent(token)}`)
   },
 }

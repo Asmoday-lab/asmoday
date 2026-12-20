@@ -13,6 +13,7 @@ import AppIcon from '../components/AppIcon.vue'
 import TerminalPane from '../components/TerminalPane.vue'
 import { listTerminalSessions, killTerminalSession, type TerminalSession } from '../api/terminal'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
+import { useToast } from '../composables/useToast'
 import { useTerminalStore, saveSafeModeDefault, type TerminalStatus } from '../stores/terminal'
 import { currentTrack, player } from '../stores/player'
 import { playerClearance } from '../lib/player-layout'
@@ -28,7 +29,7 @@ const route = useRoute()
 const showKeys = ref(true)
 const ctrl = ref(false)
 const alt = ref(false)
-const toast = ref('')
+const { toast, showToast } = useToast(2600)
 
 /**
  * 软键盘遮挡量：键盘弹出时给整块终端区补 padding-bottom，
@@ -59,15 +60,6 @@ const activePane = computed(() => (activeId.value ? panes.get(activeId.value) : 
 
 /** 后端 MAX_SESSIONS 是 10，前端不无限堆标签（超限后新会话会被服务端直接拒绝） */
 const MAX_TABS = 10
-
-let toastTimer: number | null = null
-function showToast(message: string) {
-  toast.value = message
-  if (toastTimer !== null) window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => {
-    if (toast.value === message) toast.value = ''
-  }, 2600)
-}
 
 function newTab(cwd = '') {
   if (tabs.value.length >= MAX_TABS) {

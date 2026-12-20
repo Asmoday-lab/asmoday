@@ -579,12 +579,6 @@ function closeAll(): boolean {
  * 媒体库没有文件管理那套全局键盘层，弹窗必须自己收键；文件管理那边也会先处理一次，
  * `closeAll()` 是幂等的，两边都调不会关两层。
  */
-/**
- * Esc 关掉最上面那层。
- *
- * 媒体库没有文件管理那套全局键盘层，弹窗必须自己收键；文件管理那边也会先处理一次，
- * `closeAll()` 是幂等的，两边都调不会关两层。
- */
 function onKey(event: KeyboardEvent) {
   if (event.key !== 'Escape' || !isOpen.value) return
   if (closeAll()) event.preventDefault()

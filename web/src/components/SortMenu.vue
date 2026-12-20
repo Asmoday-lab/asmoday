@@ -9,10 +9,11 @@
  * 父组件只传「哪些维度有意义」（照片网格没有「条目数」、文件夹墙没有意义差别），
  * 组件本身不认识业务，只负责把 `SortValue` 拼出来。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from './AppIcon.vue'
 import type { SortValue } from '../api/media'
+import { useAnchorPopover } from '../composables/useAnchorPopover'
 
 export type SortKey = 'mtime' | 'name' | 'size' | 'count'
 type SortDir = 'asc' | 'desc'
@@ -79,84 +80,21 @@ function flip() {
   apply(current.value.key, current.value.dir === 'desc' ? 'asc' : 'desc')
 }
 
-const open = ref(false)
-const wrap = ref<HTMLElement | null>(null)
+/** 菜单宽度 192px；高度按「标题 + 每维度一行」估算，供浮层判定是否翻到上方 */
+const wrapEl = ref<HTMLElement | null>(null)
 const triggerEl = ref<HTMLElement | null>(null)
-const menuEl = ref<HTMLElement | null>(null)
-/**
- * 菜单用 `fixed` + 运行时算位置，而不是 `absolute right-0`。
- *
- * 窄屏时触发按钮贴着屏幕左边，`right-0` 会把 192px 的菜单推到视口外（实测 x=-129）。
- * 这里按「优先右对齐、贴边就夹回来」算一次，再用 Teleport 挂到 body 上 ——
- * 免得被工具栏的 overflow 裁掉。
- */
-const MENU_WIDTH = 192
-const MENU_GAP = 4
-const menuStyle = ref<Record<string, string>>({})
-
-function placeMenu() {
-  const trigger = triggerEl.value?.getBoundingClientRect()
-  if (!trigger) return
-  const maxLeft = window.innerWidth - MENU_WIDTH - 8
-  const left = Math.min(Math.max(8, trigger.right - MENU_WIDTH), Math.max(8, maxLeft))
-  const below = trigger.bottom + MENU_GAP
-  // 下方空间不够就翻到按钮上方（窄屏 + 键盘弹起时很常见）
-  const estimated = 40 + props.keys.length * 34
-  const top = below + estimated > window.innerHeight ? Math.max(8, trigger.top - MENU_GAP - estimated) : below
-  menuStyle.value = {
-    left: `${Math.round(left)}px`,
-    top: `${Math.round(top)}px`,
-    width: `${MENU_WIDTH}px`,
-  }
-}
-
-async function toggle() {
-  if (open.value) {
-    open.value = false
-    return
-  }
-  open.value = true
-  await nextTick()
-  placeMenu()
-}
-
-function onPointerDown(event: PointerEvent) {
-  if (!open.value) return
-  const target = event.target
-  if (!(target instanceof Node)) return
-  if (wrap.value?.contains(target) || menuEl.value?.contains(target)) return
-  open.value = false
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && open.value) {
-    open.value = false
-    event.stopPropagation()
-  }
-}
-
-/** 滚动 / 缩放之后 fixed 菜单就和按钮对不上了，直接收起最省事 */
-function onViewportChange() {
-  if (open.value) open.value = false
-}
-
-onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown, true)
-  document.addEventListener('keydown', onKeydown)
-  window.addEventListener('scroll', onViewportChange, true)
-  window.addEventListener('resize', onViewportChange)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onPointerDown, true)
-  document.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('scroll', onViewportChange, true)
-  window.removeEventListener('resize', onViewportChange)
+const panelEl = ref<HTMLElement | null>(null)
+const { open, panelStyle, toggle } = useAnchorPopover({
+  wrapEl,
+  triggerEl,
+  panelEl,
+  width: 192,
+  estimatedHeight: () => 40 + props.keys.length * 34,
 })
 </script>
 
 <template>
-  <div ref="wrap" class="relative">
+  <div ref="wrapEl" class="relative">
     <button
       ref="triggerEl"
       type="button"
@@ -181,12 +119,12 @@ onBeforeUnmount(() => {
     </button>
 
     <Teleport to="body">
-      <Transition name="sort-pop">
+      <Transition name="anchor-pop">
         <div
           v-if="open"
-          ref="menuEl"
+          ref="panelEl"
           class="fixed z-50 rounded-lg border border-line bg-panel p-1 text-xs shadow-lg"
-          :style="menuStyle"
+          :style="panelStyle"
           data-testid="sort-menu"
         >
           <p class="px-2 pt-1 pb-1.5 text-[11px] text-muted">{{ t('gallery.sort.title') }}</p>
@@ -230,25 +168,3 @@ onBeforeUnmount(() => {
     </Teleport>
   </div>
 </template>
-
-<style scoped>
-.sort-pop-enter-active,
-.sort-pop-leave-active {
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s cubic-bezier(0.2, 0, 0, 1);
-}
-
-.sort-pop-enter-from,
-.sort-pop-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.97);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sort-pop-enter-active,
-  .sort-pop-leave-active {
-    transition: none;
-  }
-}
-</style>

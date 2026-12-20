@@ -554,6 +554,25 @@ body {
   opacity: 0;
 }
 
+/* 工具栏轻量锚定浮层（SortMenu / IconPicker 共用） */
+.anchor-pop-enter-active,
+.anchor-pop-leave-active {
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s cubic-bezier(0.2, 0, 0, 1);
+}
+.anchor-pop-enter-from,
+.anchor-pop-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .anchor-pop-enter-active,
+  .anchor-pop-leave-active {
+    transition: none;
+  }
+}
+
 /* ===== 移动端弹层与触控尺寸（设计文档 8.6） =====
  *
  * 手机上没有「居中的小卡片」这种习惯：一旦弹窗在屏幕中央，键盘一起就把它顶走，

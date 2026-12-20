@@ -2,7 +2,6 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import type { IconName } from '../components/icons'
 import { authApi, ensureAuth } from '../api/auth'
 import { APP_BASE } from '../lib/base'
-import { i18n } from '../lib/i18n'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -166,11 +165,6 @@ router.beforeEach(async (to) => {
   }
 
   return true
-})
-
-router.afterEach((to) => {
-  const title = to.meta.title ? i18n.global.t(to.meta.title) : ''
-  document.title = title ? `${title} · Asmoday` : 'Asmoday'
 })
 
 export default router

@@ -3,7 +3,8 @@
  *
  * 后端返回 index.html 时会注入 `window.__ASMODAY_BASE__`（如 `/asmoday`）。
  * 前端所有「绝对路径」都要过一遍 `withBase()`；`fetch` 由 main.ts 统一打补丁，
- * 业务代码里继续写 `/api/...` 即可。
+ * 业务代码里继续写 `/api/...` 即可。但 `<img src>` / `<a href>` / `WebSocket`
+ * 不走 fetch，调用方必须自己 `withBase()`（见 `api/media.ts`、`TerminalPane.vue`）。
  */
 const injected = (window as unknown as { __ASMODAY_BASE__?: string }).__ASMODAY_BASE__
 
@@ -21,7 +22,7 @@ export function withBase(path: string): string {
   return `${APP_BASE}${path}`
 }
 
-/** 补丁：把 fetch / WebSocket 的站内绝对路径自动加前缀 */
+/** 补丁：把 fetch 的站内绝对路径自动加前缀（仅 fetch；资源 URL / WebSocket 见文件头） */
 const API_PREFIXES = ['/api/', '/proxy/', '/dav']
 
 function needsBase(input: string): boolean {

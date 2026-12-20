@@ -14,8 +14,8 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue"],
-  /* Video.js 10 的自定义元素：模板里按原生标签处理，别当 Vue 组件解析 */
+  /* Video.js 10 的自定义元素（与 vite.config.ts 保持一致）：模板里按原生标签处理，别当 Vue 组件解析 */
   "vueCompilerOptions": {
-    "isCustomElement": ["video-player", "video-neutral-skin"]
+    "isCustomElement": ["video-player", "video-neutral-skin", "media-hotkey"]
   }
 }

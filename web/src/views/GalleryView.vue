@@ -43,6 +43,7 @@ import { sharesApi } from '../api/shares'
 import { formatDurationLong } from '../lib/format'
 import { triggerDownload } from '../lib/download'
 import { useBackClose } from '../composables/useBackClose'
+import { useToast } from '../composables/useToast'
 import { useLongPress } from '../composables/useLongPress'
 import { useDeferredLoading } from '../composables/useDeferredLoading'
 import { useYearRail } from '../composables/useYearRail'
@@ -126,18 +127,8 @@ function appendItems(list: MediaItem[]) {
 }
 
 /** 轻提示：坏文件只提示一次，不弹阻断性弹窗（设计文档 3.4.7 第 1 条） */
-const toast = ref('')
-let toastTimer: number | null = null
-function showToast(message: string) {
-  toast.value = message
-  if (toastTimer !== null) clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => {
-    toast.value = ''
-    toastTimer = null
-  }, 2600)
-}
+const { toast, showToast } = useToast(2600)
 onBeforeUnmount(() => {
-  if (toastTimer !== null) clearTimeout(toastTimer)
   observer?.disconnect()
   observer = null
 })
@@ -1089,14 +1080,6 @@ function cinemaAlbumSubtitle(album: Album): string {
   return t('gallery.cinema.albumItems', { count: album.count })
 }
 
-function cinemaAlbumColor(album: Album): string {
-  return album.cover_color ?? placeholderColor(album.path)
-}
-
-function cinemaAlbumHash(album: Album): string | null {
-  return thumbHashToDataUrl(album.cover_hash)
-}
-
 // 相册详情与视频全屏在真机上都是一层历史：返回键先退这一层，
 // 而不是把整个媒体库都退掉（此前按返回直接离开页面，返回过后还要重新载入列表）
 useBackClose(computed(() => Boolean(activeAlbum.value)), closeAlbum)
@@ -1137,14 +1120,8 @@ function albumRange(album: Album): string {
 }
 
 /** 相册卡第二行：时间范围 · N 项（没有时间范围就只报数量） */
-function albumMetaLabel(album: Album): string {
-  const count = t('gallery.photos.albumItems', { count: album.count })
-  const range = albumRange(album)
-  return range ? `${range} · ${count}` : count
-}
-
-function cinemaMetaLabel(album: Album): string {
-  const count = t('gallery.cinema.albumItems', { count: album.count })
+function albumMetaLabel(album: Album, countKey = 'gallery.photos.albumItems'): string {
+  const count = t(countKey, { count: album.count })
   const range = albumRange(album)
   return range ? `${range} · ${count}` : count
 }
@@ -2700,11 +2677,11 @@ useEventListener(window, 'keydown', onKey)
           >
             <div
               class="relative aspect-[4/3] overflow-hidden rounded-xl border border-line bg-elevated"
-              :style="{ backgroundColor: cinemaAlbumColor(album) }"
+              :style="{ backgroundColor: albumColor(album) }"
             >
               <img
-                v-if="cinemaAlbumHash(album)"
-                :src="cinemaAlbumHash(album)!"
+                v-if="albumHash(album)"
+                :src="albumHash(album)!"
                 class="absolute inset-0 size-full object-cover"
                 aria-hidden="true"
                 alt=""
@@ -2725,7 +2702,9 @@ useEventListener(window, 'keydown', onKey)
               </span>
             </div>
             <p class="mt-2 truncate text-[13px] font-medium text-ink">{{ cinemaAlbumLabel(album) }}</p>
-            <p class="mt-0.5 truncate text-[11px] text-muted">{{ cinemaMetaLabel(album) }}</p>
+            <p class="mt-0.5 truncate text-[11px] text-muted">
+              {{ albumMetaLabel(album, 'gallery.cinema.albumItems') }}
+            </p>
           </button>
         </div>
 

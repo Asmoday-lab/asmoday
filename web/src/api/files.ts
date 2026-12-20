@@ -6,6 +6,7 @@
  */
 import { ApiError, messageFromBody, readApiError } from '../lib/errors'
 import type { ApiErrorBody } from '../lib/errors'
+import { withBase } from '../lib/base'
 
 export { ApiError }
 
@@ -273,9 +274,11 @@ export const filesApi = {
     return getJson<SearchPage>(`/api/files/search?${params.toString()}`, { signal })
   },
 
-  /** 直接给 <img>/<video> 用；同样走挂载点校验 */
+  /** 直接给 <img>/<video> 用（不经过 fetch 补丁，必须自己带部署前缀）；同样走挂载点校验 */
   rawUrl: (path: string, options: { download?: boolean } = {}) =>
-    `/api/files/raw?path=${encodePath(path)}${options.download ? '&download=1' : ''}`,
+    withBase(
+      `/api/files/raw?path=${encodePath(path)}${options.download ? '&download=1' : ''}`,
+    ),
 
   /**
    * 打包下载：后端 store 模式流式 zip（不压缩、不落临时文件）。
@@ -286,8 +289,8 @@ export const filesApi = {
    */
   archiveUrl: (paths: string | string[]) => {
     const list = typeof paths === 'string' ? [paths] : paths
-    if (list.length === 1) return `/api/files/archive?path=${encodePath(list[0])}`
-    return `/api/files/archive?paths=${encodeURIComponent(JSON.stringify(list))}`
+    if (list.length === 1) return withBase(`/api/files/archive?path=${encodePath(list[0])}`)
+    return withBase(`/api/files/archive?paths=${encodeURIComponent(JSON.stringify(list))}`)
   },
 
   async readText(path: string): Promise<string> {

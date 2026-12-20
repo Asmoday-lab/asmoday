@@ -30,6 +30,7 @@ import { filesApi, type MountPoint } from '../api/files'
 import type { DirChoice, DirRoot } from '../lib/dir-picker'
 import { useBackClose } from '../composables/useBackClose'
 import { useScrollLock } from '../composables/useScrollLock'
+import { useToast } from '../composables/useToast'
 import { APP_BASE } from '../lib/base'
 import { readApiError } from '../lib/errors'
 
@@ -60,7 +61,7 @@ const snapshot = ref<Snapshot | null>(null)
 const engine = ref<EngineInfo | null>(null)
 const loading = ref(true)
 const error = ref('')
-const toast = ref('')
+const { toast, showToast } = useToast(2400)
 const tab = ref<Tab>('all')
 const busyGid = ref('')
 
@@ -323,13 +324,6 @@ function rootLabel(draft: RootDraft): string {
   const mount = mounts.value.find((item) => item.id === draft.mount_id)
   const name = mount?.name ?? draft.mount_id
   return draft.rel ? `${name} / ${draft.rel}` : name
-}
-
-function showToast(message: string) {
-  toast.value = message
-  window.setTimeout(() => {
-    if (toast.value === message) toast.value = ''
-  }, 2400)
 }
 
 function formatBytes(value: number): string {

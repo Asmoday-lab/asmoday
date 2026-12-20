@@ -6,29 +6,13 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppIcon from '../components/AppIcon.vue'
-import { readApiError } from '../lib/errors'
-
-interface ShareRow {
-  token: string
-  path: string
-  is_folder: boolean
-  has_password: boolean
-  allow_download: boolean
-  expires_at: number | null
-  created_at: number | null
-}
+import { sharesApi, type ShareInfo } from '../api/shares'
+import { useToast } from '../composables/useToast'
 
 const { t } = useI18n()
-const shares = ref<ShareRow[]>([])
+const shares = ref<ShareInfo[]>([])
 const sharesError = ref('')
-const toast = ref('')
-
-function showToast(message: string) {
-  toast.value = message
-  window.setTimeout(() => {
-    if (toast.value === message) toast.value = ''
-  }, 2400)
-}
+const { toast, showToast } = useToast(2400)
 
 function formatExpiry(value: number | null) {
   if (!value) return t('common.state.permanent')
@@ -38,9 +22,7 @@ function formatExpiry(value: number | null) {
 async function loadShares() {
   sharesError.value = ''
   try {
-    const res = await fetch('/api/shares')
-    if (!res.ok) throw new Error(await readApiError(res))
-    shares.value = ((await res.json()) as { items: ShareRow[] }).items
+    shares.value = await sharesApi.list()
   } catch (err) {
     sharesError.value = err instanceof Error ? err.message : t('shares.list.loadFailed')
   }
@@ -48,8 +30,7 @@ async function loadShares() {
 
 async function revokeShare(token: string) {
   try {
-    const res = await fetch(`/api/shares/${encodeURIComponent(token)}`, { method: 'DELETE' })
-    if (!res.ok) throw new Error(await readApiError(res))
+    await sharesApi.remove(token)
     await loadShares()
     showToast(t('shares.list.revoked'))
   } catch (err) {
@@ -57,13 +38,9 @@ async function revokeShare(token: string) {
   }
 }
 
-function shareUrl(token: string): string {
-  return `${window.location.origin}/s/${token}`
-}
-
 async function copyShareLink(token: string) {
   try {
-    await navigator.clipboard.writeText(shareUrl(token))
+    await navigator.clipboard.writeText(`${window.location.origin}${sharesApi.pageUrl(token)}`)
     showToast(t('common.clipboard.linkCopied'))
   } catch {
     showToast(t('common.clipboard.denied'))

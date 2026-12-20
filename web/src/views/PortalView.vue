@@ -10,6 +10,7 @@ import { RouterLink } from 'vue-router'
 import AppIcon from '../components/AppIcon.vue'
 import type { IconName } from '../components/icons'
 import { isIconName } from '../components/icons'
+import { withBase } from '../lib/base'
 
 interface Entry {
   to: string
@@ -55,9 +56,9 @@ const entries: Entry[] = [
 const { t } = useI18n()
 const services = ref<ServiceCard[]>([])
 
-/** 卡片打开地址：走内置反代，保留 inject_headers / 混合内容规避能力 */
+/** 卡片打开地址：走内置反代，保留 inject_headers / 混合内容规避能力；子路径部署需带前缀 */
 function serviceHref(service: ServiceCard): string {
-  return `/proxy/${service.id}/`
+  return withBase(`/proxy/${service.id}/`)
 }
 
 /** 卡片图标：合法名字用配置值，空值/未知值（源码模式手写）退回 grid，不让 AppIcon 拿到非法名 */

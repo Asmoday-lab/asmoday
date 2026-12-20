@@ -33,6 +33,7 @@ import { filesApi, type MountPoint } from '../api/files'
 import { APP_BASE } from '../lib/base'
 import { formatSize } from '../lib/format'
 import { useTheme, type ThemeMode } from '../composables/useTheme'
+import { useToast } from '../composables/useToast'
 import { applyLocale, detectLocale, SUPPORTED_LOCALES, type Locale } from '../lib/i18n'
 
 const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'))
@@ -164,7 +165,7 @@ const config = ref<AppConfig | null>(null)
 const draft = ref<AppConfig | null>(null)
 const loading = ref(true)
 const error = ref('')
-const toast = ref('')
+const { toast, showToast } = useToast(2400)
 
 const saving = ref(false)
 const configMode = ref<'form' | 'source'>('form')
@@ -410,13 +411,6 @@ const davUrl = computed(() => {
   const base = APP_BASE ? `${window.location.origin}${APP_BASE}` : window.location.origin
   return `${base}/dav/${selectedMountId.value}/`
 })
-
-function showToast(message: string) {
-  toast.value = message
-  window.setTimeout(() => {
-    if (toast.value === message) toast.value = ''
-  }, 2400)
-}
 
 async function loadTokens() {
   try {

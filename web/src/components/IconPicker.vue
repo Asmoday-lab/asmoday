@@ -12,8 +12,9 @@
  * 不压 useBackClose 哨兵：和 SortMenu 一样属于「一闪即收」的轻量菜单，
  * 物理返回键离开页面是预期行为，压哨兵反而多一步。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from './AppIcon.vue'
+import { useAnchorPopover } from '../composables/useAnchorPopover'
 import { ICONS, isIconName, type IconName } from './icons'
 
 const props = withDefaults(
@@ -83,87 +84,26 @@ const triggerLabel = computed(() =>
   props.modelValue ? props.modelValue : props.defaultLabel,
 )
 
-const open = ref(false)
-const wrap = ref<HTMLElement | null>(null)
+/** 浮层宽 300px、估算高 292px（8 列宫格 + 内边距），定位与关闭交给共享 composable */
+const wrapEl = ref<HTMLElement | null>(null)
 const triggerEl = ref<HTMLElement | null>(null)
-const popEl = ref<HTMLElement | null>(null)
-
-/**
- * 浮层 `fixed` + 运行时算位置（同 SortMenu）：触发按钮可能在窄屏贴边，
- * `absolute` 会被父容器 overflow 裁掉，`left-0` 会推出视口外。
- * 优先右对齐，贴边夹回来；下方放不下翻到上方。
- */
-const POP_WIDTH = 300
-const POP_GAP = 4
-const popStyle = ref<Record<string, string>>({})
-
-function placePop() {
-  const trigger = triggerEl.value?.getBoundingClientRect()
-  if (!trigger) return
-  const maxLeft = window.innerWidth - POP_WIDTH - 8
-  const left = Math.min(Math.max(8, trigger.right - POP_WIDTH), Math.max(8, maxLeft))
-  const below = trigger.bottom + POP_GAP
-  const estimated = 292
-  const top = below + estimated > window.innerHeight ? Math.max(8, trigger.top - POP_GAP - estimated) : below
-  popStyle.value = {
-    left: `${Math.round(left)}px`,
-    top: `${Math.round(top)}px`,
-    width: `${POP_WIDTH}px`,
-  }
-}
-
-async function toggle() {
-  if (open.value) {
-    open.value = false
-    return
-  }
-  open.value = true
-  await nextTick()
-  placePop()
-}
+const panelEl = ref<HTMLElement | null>(null)
+const { open, panelStyle, toggle } = useAnchorPopover({
+  wrapEl,
+  triggerEl,
+  panelEl,
+  width: 300,
+  estimatedHeight: 292,
+})
 
 function pick(value: string) {
   emit('update:modelValue', value)
   open.value = false
 }
-
-function onPointerDown(event: PointerEvent) {
-  if (!open.value) return
-  const target = event.target
-  if (!(target instanceof Node)) return
-  if (wrap.value?.contains(target) || popEl.value?.contains(target)) return
-  open.value = false
-}
-
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && open.value) {
-    open.value = false
-    event.stopPropagation()
-  }
-}
-
-/** 滚动 / 缩放后 fixed 浮层与按钮错位，直接收起 */
-function onViewportChange() {
-  if (open.value) open.value = false
-}
-
-onMounted(() => {
-  document.addEventListener('pointerdown', onPointerDown, true)
-  document.addEventListener('keydown', onKeydown)
-  window.addEventListener('scroll', onViewportChange, true)
-  window.addEventListener('resize', onViewportChange)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('pointerdown', onPointerDown, true)
-  document.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('scroll', onViewportChange, true)
-  window.removeEventListener('resize', onViewportChange)
-})
 </script>
 
 <template>
-  <div ref="wrap" class="relative inline-block">
+  <div ref="wrapEl" class="relative inline-block">
     <button
       ref="triggerEl"
       type="button"
@@ -188,12 +128,12 @@ onBeforeUnmount(() => {
     </button>
 
     <Teleport to="body">
-      <Transition name="icon-pop">
+      <Transition name="anchor-pop">
         <div
           v-if="open"
-          ref="popEl"
+          ref="panelEl"
           class="fixed z-50 rounded-lg border border-line bg-panel p-2 shadow-lg"
-          :style="popStyle"
+          :style="panelStyle"
           data-testid="service-icon-pop"
         >
           <div class="grid grid-cols-8 gap-1">
@@ -227,25 +167,3 @@ onBeforeUnmount(() => {
     </Teleport>
   </div>
 </template>
-
-<style scoped>
-.icon-pop-enter-active,
-.icon-pop-leave-active {
-  transition:
-    opacity 0.14s ease,
-    transform 0.14s cubic-bezier(0.2, 0, 0, 1);
-}
-
-.icon-pop-enter-from,
-.icon-pop-leave-to {
-  opacity: 0;
-  transform: translateY(-4px) scale(0.97);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .icon-pop-enter-active,
-  .icon-pop-leave-active {
-    transition: none;
-  }
-}
-</style>

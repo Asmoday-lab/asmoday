@@ -10,6 +10,7 @@ import AppIcon from '../components/AppIcon.vue'
 import PasswordInput from '../components/PasswordInput.vue'
 import { sharesApi, type PublicShareInfo, type ShareEntry } from '../api/shares'
 import { ApiError } from '../lib/errors'
+import { formatSize } from '../lib/format'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -28,28 +29,25 @@ const entriesLoading = ref(false)
 const browsingName = ref('')
 
 // 文件预览
-const previewToken = ref(0)
-
-function withPassword(extra: Record<string, string> = {}): string {
-  const params = new URLSearchParams(extra)
-  if (password.value) params.set('password', password.value)
-  return params.toString()
+function downloadUrlOf(sub?: string): string {
+  return sharesApi.rawUrl(token.value, {
+    sub,
+    password: password.value || undefined,
+    download: true,
+  })
 }
 
-function rawUrlOf(sub?: string, download = false): string {
-  const suffix = download ? 'download' : 'raw'
-  const query = withPassword(sub ? { sub } : {})
-  return `/api/public/share/${encodeURIComponent(token.value)}/${suffix}${query ? `?${query}` : ''}`
-}
-
-const previewUrl = computed(() => (info.value && !info.value.is_folder ? rawUrlOf() : ''))
+const previewUrl = computed(() =>
+  info.value && !info.value.is_folder
+    ? sharesApi.rawUrl(token.value, { password: password.value || undefined })
+    : '',
+)
 const previewKind = computed(() => {
   const name = info.value?.name ?? ''
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) return 'image'
   if (['mp4', 'webm', 'mov', 'mkv', 'm4v'].includes(ext)) return 'video'
   if (['mp3', 'flac', 'm4a', 'wav', 'ogg', 'aac'].includes(ext)) return 'audio'
-  if (['mp3', 'flac'].includes(ext)) return 'audio'
   return 'file'
 })
 
@@ -108,13 +106,6 @@ function parentSub(): string {
   const segments = currentSub.value.split('/').filter(Boolean)
   segments.pop()
   return segments.join('/')
-}
-
-function fmtSize(size: number): string {
-  if (size >= 1024 * 1024 * 1024) return `${(size / 1024 / 1024 / 1024).toFixed(1)} GB`
-  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)} MB`
-  if (size >= 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${size} B`
 }
 
 function fmtExpiry(timestamp: number | null): string {
@@ -203,24 +194,22 @@ onMounted(() => void boot())
           >
             <img
               v-if="previewKind === 'image'"
-              :key="previewToken"
               :src="previewUrl"
               class="max-h-[60vh] w-full object-contain"
               alt=""
             />
             <video
               v-else-if="previewKind === 'video'"
-              :key="previewToken"
               :src="previewUrl"
               controls
               playsinline
               class="max-h-[60vh] w-full"
             />
-            <audio v-else :key="previewToken" :src="previewUrl" controls class="w-full p-3" />
+            <audio v-else :src="previewUrl" controls class="w-full p-3" />
           </div>
           <a
             v-if="info.allow_download"
-            :href="rawUrlOf(undefined, true)"
+            :href="downloadUrlOf()"
             class="flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
           >
             <AppIcon name="archive" :size="15" />
@@ -268,11 +257,11 @@ onMounted(() => void boot())
                 </span>
                 <span class="min-w-0 flex-1 truncate text-[14px]">{{ entry.name }}</span>
                 <span class="shrink-0 text-[12px] text-muted">
-                  {{ entry.is_dir ? '' : fmtSize(entry.size) }}
+                  {{ entry.is_dir ? '' : formatSize(entry.size) }}
                 </span>
                 <a
                   v-if="!entry.is_dir && info.allow_download"
-                  :href="rawUrlOf(entry.sub, true)"
+                  :href="downloadUrlOf(entry.sub)"
                   class="shrink-0 rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
                   :title="t('common.action.download')"
                   :data-sub="entry.sub"

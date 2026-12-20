@@ -55,7 +55,7 @@ async function submit() {
       days: form.days,
       allow_download: form.allowDownload,
     })
-    result.value = { url: `${location.origin}${created.url}`, token: created.token }
+    result.value = { url: `${location.origin}${sharesApi.pageUrl(created.token)}`, token: created.token }
   } catch (err) {
     error.value = err instanceof Error ? err.message : t('files.share.failed')
   } finally {
