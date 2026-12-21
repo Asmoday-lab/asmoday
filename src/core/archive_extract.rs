@@ -680,6 +680,31 @@ mod tests {
         builder.append_data(&mut header, path, data).unwrap();
     }
 
+    /// 手工拼一个 ustar 条目：`tar::Builder` 拒绝写入含 `..` 的路径，穿越用例只能自己造包
+    fn raw_tar_entry(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        let name_bytes = name.as_bytes();
+        header[..name_bytes.len()].copy_from_slice(name_bytes);
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size = format!("{:011o}\0", data.len());
+        header[124..136].copy_from_slice(size.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].copy_from_slice(b"        ");
+        header[156] = b'0';
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let sum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+        let cksum = format!("{sum:06o}\0 ");
+        header[148..156].copy_from_slice(cksum.as_bytes());
+        let mut out = header.to_vec();
+        out.extend_from_slice(data);
+        let pad = (512 - data.len() % 512) % 512;
+        out.resize(out.len() + pad, 0);
+        out
+    }
+
     #[test]
     fn zip_extract_roundtrip_and_conflict_modes() {
         let root = scratch("zip");
@@ -772,11 +797,11 @@ mod tests {
         );
 
         // 路径穿越整包拒绝，并且把这次已经写出的文件/目录清掉
+        // （tar::Builder 会拒绝 `..` 路径，这里直接用 ustar 头拼一个恶意包）
         let bad_path = root.join("bad.tar");
-        let bad = tar_bytes(|builder| {
-            tar_file(builder, "first.txt", b"x", 0o644);
-            tar_file(builder, "../evil.txt", b"boom", 0o644);
-        });
+        let mut bad = raw_tar_entry("first.txt", b"x");
+        bad.extend_from_slice(&raw_tar_entry("../evil.txt", b"boom"));
+        bad.extend_from_slice(&[0u8; 1024]);
         std::fs::write(&bad_path, bad).unwrap();
         let bad_dest = root.join("bad-out");
         let err = extract(&bad_path, &bad_dest, OnConflict::Rename).unwrap_err();
