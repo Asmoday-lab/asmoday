@@ -166,7 +166,16 @@
     "error": "Upload failed",
     "network": "Network error",
     "retry": "Retry",
-    "resume": "Resuming from last offset"
+    "resume": "Resuming from last offset",
+    "cancelAll": "Cancel all",
+    "queued": "Queued",
+    "cancelled": "Cancelled",
+    "stopped": "Upload cancelled",
+    "completed": "Upload complete",
+    "finished": "Upload finished",
+    "remaining": "{time} left",
+    "collapse": "Collapse uploads",
+    "expand": "Expand uploads"
   },
   "language": {
     "plain": "Plain text"

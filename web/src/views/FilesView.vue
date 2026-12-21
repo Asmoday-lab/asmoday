@@ -32,7 +32,6 @@ import {
   ApiError,
   filesApi,
   summarizeResults,
-  tusApi,
   type EntryInfo,
   type EolType,
   type Listing,
@@ -40,12 +39,11 @@ import {
   type SearchHit,
   type TextEncoding,
 } from '../api/files'
-import { messageFromBody } from '../lib/errors'
 import { triggerDownload } from '../lib/download'
 import { sharesApi } from '../api/shares'
 
 import { THUMB_WIDTH, thumbUrl } from '../api/media'
-import { formatSize, formatTime } from '../lib/format'
+import { formatDuration, formatSize, formatTime } from '../lib/format'
 import { playerClearance } from '../lib/player-layout'
 import { currentTrack, player } from '../stores/player'
 import { useTheme } from '../composables/useTheme'
@@ -57,6 +55,7 @@ import {
 } from '../composables/useEditorPrefs'
 import { useScrollLock } from '../composables/useScrollLock'
 import { useToast } from '../composables/useToast'
+import { useUploadQueue, type UploadTask } from '../composables/useUploadQueue'
 import { useBackClose } from '../composables/useBackClose'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
 import { useDeferredLoading } from '../composables/useDeferredLoading'
@@ -975,25 +974,51 @@ function clearSearch() {
 }
 
 // ---------------- 上传 ----------------
-interface UploadTask {
-  id: number
-  name: string
-  progress: number
-  status: 'uploading' | 'done' | 'error'
-  error?: string
-  /** 原始文件与目标目录：错误后「重试」要用（用户可能已切走目录） */
-  file?: File
-  dir?: string
-  /** 是否被本任务取消（组件卸载等），避免重试复活已取消的传输 */
-  cancelled?: boolean
+/** 分片大小（MiB，0 = 关闭分块）与失败重试次数：跟挂载点清单一起下发（3.2.3.1） */
+const uploadChunkMb = ref(0)
+const uploadRetryCount = ref(5)
+const uploadCollapsed = ref(false)
+let uploadRefreshTimer: number | null = null
+
+/** 并发上传可能连续成功多个文件：300ms 防抖只刷一次列表，且只在仍停留原目录时刷新 */
+function scheduleUploadRefresh(dir: string) {
+  if (uploadRefreshTimer !== null) window.clearTimeout(uploadRefreshTimer)
+  uploadRefreshTimer = window.setTimeout(() => {
+    uploadRefreshTimer = null
+    if (currentPath.value === dir) void open(dir)
+  }, 300)
 }
 
-const uploads = ref<UploadTask[]>([])
-/** tus 分片大小（MiB，0 = 关闭分块）。跟挂载点清单一起下发（3.2.3.1） */
-const uploadChunkMb = ref(0)
+const {
+  tasks: uploads,
+  stats: uploadStats,
+  enqueue: enqueueUploads,
+  cancelTask,
+  abortAll,
+  retryTask,
+  clearSettled: clearFinishedUploads,
+} = useUploadQueue({
+  chunkMb: () => uploadChunkMb.value,
+  retryCount: () => uploadRetryCount.value,
+  onUploaded: scheduleUploadRefresh,
+})
+
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
-let uploadSeq = 0
+
+const uploadHeading = computed(() => {
+  const stats = uploadStats.value
+  if (stats.pendingCount > 0) return t('files.upload.queue', { count: stats.pendingCount })
+  if (stats.failedCount > 0) return t('files.upload.finished')
+  if (stats.cancelledCount > 0) return t('files.upload.stopped')
+  return t('files.upload.completed')
+})
+
+function taskPercent(task: UploadTask): number {
+  if (task.status === 'done') return 100
+  if (task.size <= 0) return 0
+  return Math.min(100, Math.round((task.loaded / task.size) * 100))
+}
 
 function pickFiles() {
   // 只读 / 无上传权限直接拦在入口，不依赖后端 403（设计文档 8.4 第 7 条）
@@ -1004,186 +1029,27 @@ function pickFiles() {
   fileInput.value?.click()
 }
 
-async function onFilesPicked(event: Event) {
+function onFilesPicked(event: Event) {
   const input = event.target as HTMLInputElement
   const files = input.files ? [...input.files] : []
   input.value = ''
-  if (files.length) await uploadFiles(files)
+  if (files.length) uploadFiles(files)
 }
 
-async function onDrop(event: DragEvent) {
+function onDrop(event: DragEvent) {
   dragging.value = false
   const files = event.dataTransfer?.files ? [...event.dataTransfer.files] : []
-  if (files.length) await uploadFiles(files)
+  if (files.length) uploadFiles(files)
 }
 
-async function uploadFiles(files: File[]) {
+function uploadFiles(files: File[]) {
   const dir = currentPath.value
   if (!dir) {
     showToast(t('files.list.uploadFirst'))
     return
   }
-  for (const file of files) {
-    const task: UploadTask = {
-      id: ++uploadSeq,
-      name: file.name,
-      progress: 0,
-      status: 'uploading',
-      file,
-      dir,
-    }
-    uploads.value.push(task)
-    try {
-      await uploadOne(file, dir, task)
-      task.status = 'done'
-      task.progress = 100
-    } catch (err) {
-      task.status = 'error'
-      task.error = err instanceof Error ? err.message : t('files.upload.error')
-    }
-  }
-  await open(dir)
-  window.setTimeout(() => {
-    uploads.value = uploads.value.filter((task) => task.status !== 'done')
-  }, 4000)
-}
-
-/** 错误任务的重试入口：文件对象还挂在任务上，直接重跑（分块自动续传） */
-async function retryTask(task: UploadTask) {
-  if (!task.file || !task.dir || task.status === 'uploading') return
-  task.status = 'uploading'
-  task.error = undefined
-  try {
-    await uploadOne(task.file, task.dir, task)
-    task.status = 'done'
-    task.progress = 100
-    await open(task.dir)
-  } catch (err) {
-    task.status = 'error'
-    task.error = err instanceof Error ? err.message : t('files.upload.error')
-  }
-}
-
-// ---------------- tus 分块上传与断点续传（设计文档 3.2.3.1） ----------------
-
-/** tus 续传凭证：同一文件（目录+名字+大小+mtime 全一致）断线/刷新后接着传 */
-function tusResumeKey(dir: string, file: File): string {
-  return `asmoday.tus.${[dir, file.name, file.size, file.lastModified]
-    .map((part) => encodeURIComponent(String(part)))
-    .join('|')}`
-}
-
-function readTusSession(dir: string, file: File): string | null {
-  try {
-    return localStorage.getItem(tusResumeKey(dir, file))
-  } catch {
-    return null
-  }
-}
-
-function saveTusSession(dir: string, file: File, url: string) {
-  try {
-    localStorage.setItem(tusResumeKey(dir, file), url)
-  } catch {
-    /* 隐私模式等 localStorage 不可用：只损失续传能力，不影响上传 */
-  }
-}
-
-function clearTusSession(dir: string, file: File) {
-  try {
-    localStorage.removeItem(tusResumeKey(dir, file))
-  } catch {
-    /* ignore */
-  }
-}
-
-function uploadOne(file: File, dir: string, task: UploadTask): Promise<void> {
-  const chunkMb = uploadChunkMb.value
-  if (chunkMb > 0 && file.size > chunkMb * 1024 * 1024) {
-    return uploadChunked(file, dir, task)
-  }
-  return uploadDirect(file, dir, task)
-}
-
-/** 整包 PUT：小文件走这条，一次请求完事（比建会话少两趟往返） */
-function uploadDirect(file: File, dir: string, task: UploadTask): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const url = `/api/files/upload?dir=${encodeURIComponent(dir)}&name=${encodeURIComponent(file.name)}`
-    const xhr = new XMLHttpRequest()
-    xhr.open('PUT', url)
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) {
-        task.progress = Math.round((event.loaded / event.total) * 100)
-      }
-    }
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve()
-        return
-      }
-      let message = `HTTP ${xhr.status}`
-      try {
-        message = messageFromBody(
-          JSON.parse(xhr.responseText) as { code?: string; message?: string; error?: string },
-          xhr.status,
-        )
-      } catch {
-        /* 非 JSON */
-      }
-      reject(new Error(message))
-    }
-    xhr.onerror = () => reject(new Error(t('files.upload.network')))
-    xhr.send(file)
-  })
-}
-
-/**
- * tus 分块上传：逐片 PATCH，断点续传。
- *
- * 偏移的权威在服务端临时文件——每次（重）进入都先 HEAD 问真实进度，
- * 本地只保存会话地址当凭证；分片失败保留会话，重试时从服务端断点接着传。
- */
-async function uploadChunked(file: File, dir: string, task: UploadTask): Promise<void> {
-  const chunkSize = Math.max(1, uploadChunkMb.value) * 1024 * 1024
-  let sessionUrl = readTusSession(dir, file)
-  let offset = 0
-
-  if (sessionUrl) {
-    try {
-      offset = await tusApi.offset(sessionUrl)
-      // 上次最后一个分片已落盘但响应没回来：服务端已落位，直接当成功
-      if (offset >= file.size) {
-        clearTusSession(dir, file)
-        return
-      }
-    } catch {
-      // 会话失效（服务重启 / TTL 过期 / 手动清理）：从头再来
-      sessionUrl = null
-      offset = 0
-    }
-  }
-  if (!sessionUrl) {
-    sessionUrl = await tusApi.init(dir, file.name, file.size)
-    saveTusSession(dir, file, sessionUrl)
-    offset = 0
-  }
-
-  while (offset < file.size) {
-    const end = Math.min(offset + chunkSize, file.size)
-    try {
-      await tusApi.patch(sessionUrl, file.slice(offset, end), offset, (loaded) => {
-        task.progress = Math.min(99, Math.round(((offset + loaded) / file.size) * 100))
-      })
-    } catch (err) {
-      // 会话已保留：点「重试」或重新拖入同一文件都会从断点续传
-      throw new Error(
-        `${err instanceof Error && err.message ? err.message : t('files.upload.network')}（${t('files.upload.resume')}）`,
-      )
-    }
-    offset = end
-  }
-  clearTusSession(dir, file)
+  uploadCollapsed.value = false
+  enqueueUploads(files, dir)
 }
 
 // 列表/画廊严格遵循排序菜单与后端返回顺序；只有 FileBrowser mosaic 横卡网格
@@ -1458,6 +1324,8 @@ interface RootsSnapshot {
   implicit: boolean
   /** 分片大小（MiB，0 = 全部整包）。快照里缺字段按 0 处理，等活数据到达再修正 */
   uploadChunkSizeMb?: number
+  /** 失败重试次数；缺字段按默认 5 处理 */
+  uploadRetryCount?: number
 }
 
 const ROOTS_SNAPSHOT_KEY = 'files:roots'
@@ -1499,6 +1367,7 @@ function seedRoots() {
   roots.value = snapshot.mounts
   rootsImplicit.value = snapshot.implicit
   uploadChunkMb.value = snapshot.uploadChunkSizeMb ?? 0
+  uploadRetryCount.value = snapshot.uploadRetryCount ?? 5
 }
 
 /** 把上一帧目录贴回屏幕；没有缓存就返回 false，调用方照旧进骨架态 */
@@ -1570,6 +1439,7 @@ async function boot() {
     roots.value = data.mounts
     rootsImplicit.value = data.implicit
     uploadChunkMb.value = data.upload_chunk_size_mb ?? 0
+    uploadRetryCount.value = data.upload_retry_count ?? 5
     // 挂载点清单与上一帧不一致（改过配置 / 挂载点增删 / 掉线恢复）：
     // 贴回来的旧帧不可信，立刻清掉换骨架——别让旧目录内容顶着右上角转圈
     // 一直挂到新数据回来（v4.6.15 用户反馈的「换挂载点后旧索引残留」）
@@ -1591,6 +1461,7 @@ async function boot() {
       mounts: data.mounts,
       implicit: data.implicit,
       uploadChunkSizeMb: data.upload_chunk_size_mb ?? 0,
+      uploadRetryCount: data.upload_retry_count ?? 5,
     } satisfies RootsSnapshot)
 
     // 一、URL 里已带 mountId（单挂载点跳转后的稳定形态 / 直接粘贴深链接）
@@ -2586,6 +2457,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (probeTimer !== null) window.clearInterval(probeTimer)
   probeTimer = null
+  if (uploadRefreshTimer !== null) window.clearTimeout(uploadRefreshTimer)
+  uploadRefreshTimer = null
   document.removeEventListener('visibilitychange', probeMounts)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
@@ -3920,43 +3793,142 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 上传进度 -->
+    <!-- 上传进度：批次汇总 + 并发任务列表，整体可折叠（参考 FileBrowser 的信息层次） -->
     <div
       v-if="uploads.length"
-      class="absolute right-3 bottom-12 z-40 w-64 space-y-2 rounded-xl border border-line bg-panel p-3 shadow-xl"
+      class="absolute right-3 bottom-12 z-40 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-xl"
+      data-testid="upload-panel"
     >
-      <p class="text-[12px] font-medium text-muted">
-        {{ t('files.upload.queue', { count: uploads.length }) }}
-      </p>
-      <div v-for="task in uploads" :key="task.id" class="space-y-1">
-        <div class="flex items-center gap-2 text-[12px]">
-          <span class="min-w-0 flex-1 truncate text-ink">{{ task.name }}</span>
-          <button
-            v-if="task.status === 'error' && task.file"
-            class="shrink-0 text-accent hover:underline"
-            @click="retryTask(task)"
-          >
-            {{ t('files.upload.retry') }}
-          </button>
-          <span
-            :class="task.status === 'error' ? 'fg-danger' : 'text-muted'"
-            :title="task.error ?? ''"
-          >
-            {{
-              task.status === 'error'
-                ? t('files.upload.failed')
-                : task.status === 'done'
-                  ? t('files.upload.done')
-                  : `${task.progress}%`
-            }}
-          </span>
+      <div class="flex items-start gap-2 px-3 py-2">
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <p class="min-w-0 truncate text-[12px] font-medium text-ink">
+              {{ uploadHeading }}
+            </p>
+            <span class="shrink-0 text-[11px] tabular-nums text-muted">
+              {{ uploadStats.percent }}%
+            </span>
+          </div>
+          <p class="mt-0.5 truncate text-[11px] tabular-nums text-muted">
+            <template v-if="uploadStats.totalBytes > 0">
+              {{ formatSize(uploadStats.loadedBytes) }} / {{ formatSize(uploadStats.totalBytes) }}
+            </template>
+            <template v-if="uploadStats.totalBytes > 0 && uploadStats.speed > 0"> · </template>
+            <template v-if="uploadStats.speed > 0">
+              {{ formatSize(uploadStats.speed) }}/s
+            </template>
+            <template v-if="uploadStats.etaMs !== null">
+              · {{ t('files.upload.remaining', { time: formatDuration(uploadStats.etaMs) }) }}
+            </template>
+          </p>
         </div>
-        <div class="h-1 overflow-hidden rounded-full bg-elevated">
-          <div
-            class="h-full rounded-full transition-all"
-            :class="task.status === 'error' ? 'bg-red-400' : 'bg-accent'"
-            :style="{ width: `${task.status === 'error' ? 100 : task.progress}%` }"
+        <button
+          v-if="uploadStats.pendingCount > 0"
+          type="button"
+          class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-elevated hover:text-ink"
+          @click="abortAll"
+        >
+          {{ t('files.upload.cancelAll') }}
+        </button>
+        <button
+          v-else
+          type="button"
+          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+          :title="t('common.action.close')"
+          :aria-label="t('common.action.close')"
+          @click="clearFinishedUploads"
+        >
+          <AppIcon name="close" :size="13" />
+        </button>
+        <button
+          type="button"
+          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+          :title="uploadCollapsed ? t('files.upload.expand') : t('files.upload.collapse')"
+          :aria-label="uploadCollapsed ? t('files.upload.expand') : t('files.upload.collapse')"
+          :aria-expanded="!uploadCollapsed"
+          @click="uploadCollapsed = !uploadCollapsed"
+        >
+          <AppIcon
+            name="chevronRight"
+            :size="14"
+            class="transition-transform"
+            :class="uploadCollapsed ? '' : 'rotate-90'"
           />
+        </button>
+      </div>
+
+      <div v-if="!uploadCollapsed">
+        <div class="border-t border-line px-3 py-2">
+          <div class="h-1.5 overflow-hidden rounded-full bg-elevated">
+            <div
+              class="h-full rounded-full bg-accent transition-[width] duration-200"
+              :style="{ width: `${uploadStats.percent}%` }"
+            />
+          </div>
+        </div>
+        <div class="max-h-60 overflow-y-auto border-t border-line">
+          <div
+            v-for="task in uploads"
+            :key="task.id"
+            class="border-b border-line px-3 py-2 last:border-b-0"
+          >
+            <div class="flex items-center gap-2 text-[12px]">
+              <span class="min-w-0 flex-1 truncate text-ink" :title="task.name">
+                {{ task.name }}
+              </span>
+              <button
+                v-if="task.status === 'error' && task.file"
+                type="button"
+                class="shrink-0 text-accent hover:underline"
+                @click="retryTask(task)"
+              >
+                {{ t('files.upload.retry') }}
+              </button>
+              <button
+                v-if="task.status === 'queued' || task.status === 'uploading'"
+                type="button"
+                class="grid size-5 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+                :title="t('common.action.cancel')"
+                :aria-label="t('common.action.cancel')"
+                @click="cancelTask(task)"
+              >
+                <AppIcon name="close" :size="11" />
+              </button>
+              <span
+                class="shrink-0 tabular-nums"
+                :class="task.status === 'error' ? 'fg-danger' : 'text-muted'"
+              >
+                <template v-if="task.status === 'uploading'">{{ taskPercent(task) }}%</template>
+                <template v-else-if="task.status === 'queued'">
+                  {{ t('files.upload.queued') }}
+                </template>
+                <template v-else-if="task.status === 'done'">{{ t('files.upload.done') }}</template>
+                <template v-else-if="task.status === 'error'">
+                  {{ t('files.upload.failed') }}
+                </template>
+                <template v-else>{{ t('files.upload.cancelled') }}</template>
+              </span>
+            </div>
+            <div class="mt-1 h-1 overflow-hidden rounded-full bg-elevated">
+              <div
+                class="h-full rounded-full transition-[width] duration-200"
+                :class="
+                  task.status === 'error'
+                    ? 'bg-red-400'
+                    : task.status === 'cancelled'
+                      ? 'bg-muted/40'
+                      : 'bg-accent'
+                "
+                :style="{ width: `${task.status === 'error' ? 100 : taskPercent(task)}%` }"
+              />
+            </div>
+            <p
+              v-if="task.status === 'error' && task.error"
+              class="mt-1 break-words text-[11px] leading-snug fg-danger"
+            >
+              {{ task.error }}
+            </p>
+          </div>
         </div>
       </div>
     </div>

@@ -30,6 +30,7 @@ import {
 } from '../api/system'
 import { ApiError, readApiError } from '../lib/errors'
 import { filesApi, type MountPoint } from '../api/files'
+import { settingsApi, type UploadSettings } from '../api/settings'
 import { APP_BASE } from '../lib/base'
 import { formatSize } from '../lib/format'
 import { useTheme, type ThemeMode } from '../composables/useTheme'
@@ -107,6 +108,9 @@ interface MediaSettings {
   thumb_cache_max_size_mb: number
   thumb_cache_max_age_days: number
   ffmpeg_path: string
+  /** 历史种子字段：权威值在数据库上传设置里，保留以便保存表单时原样回传 */
+  upload_chunk_size_mb?: number
+  upload_retry_count?: number
 }
 
 interface AppConfig {
@@ -172,6 +176,50 @@ const configMode = ref<'form' | 'source'>('form')
 const rawText = ref('')
 const rawLoading = ref(false)
 const rawDirty = ref(false)
+
+// ---------------- 上传设置（数据库权威，独立于 config.toml） ----------------
+const uploadSettings = ref<UploadSettings | null>(null)
+const uploadDraft = ref<UploadSettings>({ chunk_size_mb: 10, retry_count: 5 })
+const uploadSaving = ref(false)
+
+const uploadDirty = computed(() => {
+  const saved = uploadSettings.value
+  if (!saved) return false
+  return (
+    Number(uploadDraft.value.chunk_size_mb) !== saved.chunk_size_mb ||
+    Number(uploadDraft.value.retry_count) !== saved.retry_count
+  )
+})
+
+async function loadUploadSettings() {
+  try {
+    const data = await settingsApi.upload()
+    uploadSettings.value = data
+    uploadDraft.value = { ...data }
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : t('settings.media.uploadLoadFailed')
+  }
+}
+
+async function saveUploadSettings() {
+  if (!uploadSettings.value || uploadSaving.value) return
+  const payload: UploadSettings = {
+    chunk_size_mb: Math.max(0, Math.floor(Number(uploadDraft.value.chunk_size_mb) || 0)),
+    retry_count: Math.max(0, Math.min(20, Math.floor(Number(uploadDraft.value.retry_count) || 0))),
+  }
+  uploadSaving.value = true
+  error.value = ''
+  try {
+    const saved = await settingsApi.saveUpload(payload)
+    uploadSettings.value = saved
+    uploadDraft.value = { ...saved }
+    showToast(t('settings.media.uploadSaved'))
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : t('settings.media.uploadSaveFailed')
+  } finally {
+    uploadSaving.value = false
+  }
+}
 
 // ---------------- 媒体：缓存 + FFmpeg ----------------
 // 预生成缩略图（v4.9.11）：把最近 N 天的图片提前渲好，图片库就不再每张都等网盘
@@ -338,10 +386,10 @@ async function testTool() {
   }
 }
 
-/** 媒体面板复位：只动 `[media]`，挂载点与服务原样保留 */
+/** 媒体面板复位：只动 `[media]`，挂载点、服务与上传设置原样保留 */
 async function resetMedia() {
   if (!draft.value) return
-  draft.value.media = { ...MEDIA_DEFAULTS }
+  draft.value.media = { ...draft.value.media, ...MEDIA_DEFAULTS }
   await saveForm(t('settings.media.resetDone'))
   await loadTools()
 }
@@ -873,7 +921,10 @@ const summary = computed(() => {
 
 watch(tab, (value) => {
   if (value === 'security' && tokens.value.length === 0) void loadTokens()
-  if (value === 'media') void loadTools()
+  if (value === 'media') {
+    void loadTools()
+    if (!uploadSettings.value) void loadUploadSettings()
+  }
 })
 
 // ---------------- 危险配置自检警告条（设计文档 3.5 / 9.3） ----------------
@@ -924,14 +975,19 @@ const unsavedConfig = computed(() => {
   return JSON.stringify(draft.value) !== JSON.stringify(config.value)
 })
 
+/** 配置与上传设置任一未保存都要拦离开（上传设置存在数据库，不走 saveForm） */
+const hasUnsavedChanges = computed(() => unsavedConfig.value || uploadDirty.value)
+
 /** 配置页同样不能一走了之：切页面 / 刷新 / 关标签页都要先把未保存的改动问清楚 */
 function onBeforeUnload(event: BeforeUnloadEvent) {
-  if (!unsavedConfig.value) return
+  if (!hasUnsavedChanges.value) return
   event.preventDefault()
   event.returnValue = ''
 }
 
-onBeforeRouteLeave(() => !unsavedConfig.value || window.confirm(t('settings.advanced.unsavedLeave')))
+onBeforeRouteLeave(
+  () => !hasUnsavedChanges.value || window.confirm(t('settings.advanced.unsavedLeave')),
+)
 
 onMounted(() => {
   preheatAlive = true
@@ -1210,6 +1266,61 @@ onBeforeUnmount(() => {
           </div>
         </label>
         <p class="mt-2 text-[12px] text-muted">{{ t('settings.media.toolPathHint') }}</p>
+      </div>
+
+      <!-- 上传设置（数据库权威）：分块大小与失败重试次数，保存后热生效 -->
+      <div class="rounded-xl border border-line p-6" data-testid="upload-settings">
+        <div class="mb-4">
+          <p class="text-sm font-semibold text-ink">{{ t('settings.media.upload') }}</p>
+          <p class="mt-0.5 text-[12px] text-muted">{{ t('settings.media.uploadHint') }}</p>
+        </div>
+        <div v-if="uploadSettings" class="grid gap-3 sm:grid-cols-2">
+          <label class="block">
+            <span class="mb-1 block text-[12px] text-muted">
+              {{ t('settings.media.uploadChunk') }}
+            </span>
+            <input
+              v-model.number="uploadDraft.chunk_size_mb"
+              type="number"
+              min="0"
+              step="1"
+              class="w-full rounded-lg h-10 border border-line bg-elevated px-3 text-sm text-ink outline-none focus:border-accent"
+              data-testid="upload-chunk"
+            />
+            <span class="mt-1 block text-[11px] text-muted">
+              {{ t('settings.media.uploadChunkHint') }}
+            </span>
+          </label>
+          <label class="block">
+            <span class="mb-1 block text-[12px] text-muted">
+              {{ t('settings.media.uploadRetry') }}
+            </span>
+            <input
+              v-model.number="uploadDraft.retry_count"
+              type="number"
+              min="0"
+              max="20"
+              step="1"
+              class="w-full rounded-lg h-10 border border-line bg-elevated px-3 text-sm text-ink outline-none focus:border-accent"
+              data-testid="upload-retry"
+            />
+            <span class="mt-1 block text-[11px] text-muted">
+              {{ t('settings.media.uploadRetryHint') }}
+            </span>
+          </label>
+        </div>
+        <p v-else class="text-xs text-muted">…</p>
+        <div class="mt-4 flex items-center justify-end gap-2">
+          <p class="mr-auto text-[12px] text-muted">{{ t('settings.media.uploadStored') }}</p>
+          <button
+            class="h-9 rounded-lg bg-accent px-4 text-xs text-white disabled:opacity-50"
+            :disabled="uploadSaving || !uploadSettings || !uploadDirty"
+            data-testid="upload-save"
+            @click="saveUploadSettings"
+          >
+            {{ uploadSaving ? t('settings.media.uploadSaving') : t('settings.media.uploadSave') }}
+          </button>
+        </div>
       </div>
 
       <div class="flex flex-wrap items-center justify-end gap-2">

@@ -213,6 +213,8 @@ export const filesApi = {
       mounts: MountPoint[]
       implicit: boolean
       upload_chunk_size_mb?: number
+      /** 分片失败自动重试次数（数据库权威，设置页可改；缺省按 0 处理） */
+      upload_retry_count?: number
       /** 挂载点版本号（v4.9.2）：配置热重载后 +1，前端靠它发现「清单换了」 */
       revision?: number
     }>('/api/files/mounts'),
@@ -438,10 +440,11 @@ export const tusApi = {
     name: string,
     size: number,
     conflict: TusConflict = 'fail',
+    signal?: AbortSignal,
   ): Promise<string> {
     const res = await fetch(
       `/api/files/upload/tus?dir=${encodePath(dir)}&name=${encodePath(name)}&conflict=${conflict}`,
-      { method: 'POST', headers: { 'Upload-Length': String(size) } },
+      { method: 'POST', headers: { 'Upload-Length': String(size) }, signal },
     )
     if (!res.ok) throw new ApiError(res.status, await readApiError(res))
     const location = res.headers.get('location')
@@ -450,17 +453,33 @@ export const tusApi = {
   },
 
   /** 查服务端已收偏移。会话已失效时抛 ApiError(404)，调用方应重新 init */
-  async offset(url: string): Promise<number> {
-    const res = await fetch(url, { method: 'HEAD' })
+  async offset(url: string, signal?: AbortSignal): Promise<number> {
+    const res = await fetch(url, { method: 'HEAD', signal })
     if (!res.ok) throw new ApiError(res.status, await readApiError(res))
     return Number(res.headers.get('upload-offset') ?? '0')
   },
 
-  /** 追加分片（XHR：需要逐片进度与稳定的状态码读取） */
-  patch(url: string, blob: Blob, offset: number, onprogress?: TusChunkProgress): Promise<void> {
+  /** 追加分片（XHR：需要逐片进度、稳定读取状态码与中途取消） */
+  patch(
+    url: string,
+    blob: Blob,
+    offset: number,
+    onprogress?: TusChunkProgress,
+    signal?: AbortSignal,
+  ): Promise<void> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException('Upload cancelled', 'AbortError'))
+        return
+      }
       const xhr = new XMLHttpRequest()
-      xhr.open('PATCH', url)
+      const onAbort = () => xhr.abort()
+      const finish = (callback: () => void) => {
+        signal?.removeEventListener('abort', onAbort)
+        callback()
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
+      xhr.open('PATCH', withBase(url))
       xhr.setRequestHeader('Content-Type', 'application/offset+octet-stream')
       xhr.setRequestHeader('Upload-Offset', String(offset))
       xhr.upload.onprogress = (event) => {
@@ -468,7 +487,7 @@ export const tusApi = {
       }
       xhr.onload = () => {
         if (xhr.status >= 200 && xhr.status < 300) {
-          resolve()
+          finish(resolve)
           return
         }
         let message = `HTTP ${xhr.status}`
@@ -478,9 +497,12 @@ export const tusApi = {
         } catch {
           /* 非 JSON */
         }
-        reject(new Error(message))
+        // 保留状态码：上传队列按 4xx/5xx 决定要不要自动重试（409 偏移/冲突不重试）
+        finish(() => reject(new ApiError(xhr.status, message)))
       }
-      xhr.onerror = () => reject(new Error('tus: network error'))
+      xhr.onerror = () => finish(() => reject(new Error('tus: network error')))
+      xhr.onabort = () =>
+        finish(() => reject(new DOMException('Upload cancelled', 'AbortError')))
       xhr.send(blob)
     })
   },

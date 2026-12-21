@@ -47,6 +47,8 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// 内存中的当前配置，POST /api/config 时热更新
     pub config: Arc<RwLock<Config>>,
+    /// 上传运行时设置（数据库权威：分块大小与分片失败重试次数）
+    pub upload: Arc<RwLock<core::upload_settings::UploadSettings>>,
     /// 默认浏览根：与二进制同级（未配置挂载点时的兜底可浏览根）
     pub cwd: PathBuf,
     /// PTY 会话池
@@ -559,10 +561,19 @@ async fn run(cli: Cli) -> Result<(), String> {
     // 启动时装载 Tracker 列表（之后改列表走页面 / RPC，不重启）
     downloads.replace_trackers(download_trackers);
 
+    // 上传运行时设置（数据库权威）：`[media].upload_chunk_size_mb` /
+    // `upload_retry_count` 只在库里没有值时当一次性种子导入，之后设置页写库。
+    let upload_settings = {
+        let settings = core::upload_settings::load_or_seed(auth.as_ref(), &config.media)
+            .map_err(|e| format!("load upload settings failed: {e}"))?;
+        Arc::new(RwLock::new(settings))
+    };
+
     let state = AppState {
         config_path: config_path.clone(),
         data_dir: data_dir.clone(),
         config: Arc::new(RwLock::new(config)),
+        upload: upload_settings,
         thumbnails: Arc::new(Thumbnailer::new(thumb_dir.clone())),
         covers: Arc::new(core::cover_cache::CoverCache::new(
             96 * 1024 * 1024,
@@ -1206,6 +1217,11 @@ fn protected_routes() -> Router<AppState> {
         .route(
             "/api/config/raw",
             get(api::config::get_config_raw).post(api::config::update_config_raw),
+        )
+        // 上传运行时设置（数据库权威，v4.9.x）：分块大小 / 分片失败重试次数
+        .route(
+            "/api/settings/upload",
+            get(api::config::get_upload_settings).put(api::config::update_upload_settings),
         )
         // 下载页（v4.9.31，设计文档 3.10）：登录态直接读写任务。
         // 外部客户端仍走 /jsonrpc（token 鉴权、不经 Cookie），两条通道共用同一个管理器。

@@ -14,6 +14,11 @@ pub const CONFIG_FILENAME: &str = "config.toml";
 pub const DEFAULT_PORT: u16 = 4242;
 /// 环境变量覆盖配置路径（设计文档 5.3）。
 pub const ENV_CONFIG_PATH: &str = "ASMODAY_CONFIG_PATH";
+/// 分块上传默认参数（`[media]` 种子值与数据库首次导入共用，对齐 FileBrowser 10 MiB / 5 次）
+pub const DEFAULT_UPLOAD_CHUNK_SIZE_MB: u64 = 10;
+pub const DEFAULT_UPLOAD_RETRY_COUNT: u64 = 5;
+/// 单个分片自动重试上限：防止误填把失败任务无限拖住
+pub const MAX_UPLOAD_RETRY_COUNT: u64 = 20;
 
 /// 首次运行时落盘的默认配置：全部带注释，端口 4242，无挂载点、无外部服务。
 pub const DEFAULT_CONFIG_TOML: &str = r#"# Asmoday configuration (TOML).
@@ -107,8 +112,12 @@ thumb_cache_max_age_days = 90
 ffmpeg_path = ""
 # Per-file upload limit (MiB). 0 = only limited by disk space.
 upload_max_size_mb = 0
-# Chunk size (MiB) for resumable uploads; larger files use tus. 0 = single PUT.
+# Legacy one-time seed for chunked uploads (MiB; 0 = single PUT). The live
+# value lives in the database -- edit it in Settings -> Media from now on.
 upload_chunk_size_mb = 10
+# Legacy one-time seed for automatic retries of a failed chunk (0 = none).
+# The live value lives in the database (Settings -> Media).
+upload_retry_count = 5
 # Media index background scan interval (seconds). It only stats directory mtimes
 # and rewrites the directories that changed; this is also how long an external
 # file copy can take to show up (unless you hit Rescan). 0 = disable;
@@ -253,8 +262,13 @@ pub struct MediaConfig {
     pub ffmpeg_path: String,
     /// 单文件上传上限（MiB）。0 = 不限制，仅受磁盘空间约束（设计文档 3.2.3）
     pub upload_max_size_mb: u64,
-    /// 分块上传片大小（MiB），0 = 关闭分块（设计文档 3.2.3.1）
+    /// 分块上传片大小（MiB），0 = 关闭分块（设计文档 3.2.3.1）。
+    ///
+    /// 仅作一次性种子：权威值在数据库 `settings.upload_settings`，设置页
+    /// 「媒体」可改；库里已有值后这里不再生效（与下载 RPC 密钥同一模型）。
     pub upload_chunk_size_mb: u64,
+    /// 分片失败自动重试次数（0 = 不重试）。同上：数据库权威，这里仅一次性种子。
+    pub upload_retry_count: u64,
     /// 媒体索引后台轮询间隔（秒）。0 = 关闭后台扫描（退回「请求时自己核对」）。
     ///
     /// 后台每轮只读目录 mtime 并比对索引里的戳，变化的目录才重写；这条链路
@@ -281,7 +295,8 @@ impl Default for MediaConfig {
             thumb_preheat_per_scan: default_preheat_per_scan(),
             ffmpeg_path: String::new(),
             upload_max_size_mb: 0,
-            upload_chunk_size_mb: 10,
+            upload_chunk_size_mb: DEFAULT_UPLOAD_CHUNK_SIZE_MB,
+            upload_retry_count: DEFAULT_UPLOAD_RETRY_COUNT,
             index_scan_interval_secs: 300,
         }
     }
@@ -1161,6 +1176,12 @@ impl Config {
         }
         if self.media.thumb_cache_max_age_days == 0 {
             return Err("media.thumb_cache_max_age_days 必须大于 0".to_string());
+        }
+        if self.media.upload_retry_count > MAX_UPLOAD_RETRY_COUNT {
+            return Err(format!(
+                "media.upload_retry_count 不能大于 {MAX_UPLOAD_RETRY_COUNT}（当前 {}）",
+                self.media.upload_retry_count
+            ));
         }
         // 这个旋钮最容易被填成「1 秒」：每次都整树 stat，NAS 上等于常驻满载
         if self.media.index_scan_interval_secs != 0 && self.media.index_scan_interval_secs < 30 {

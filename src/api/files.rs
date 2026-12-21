@@ -234,8 +234,9 @@ pub async fn roots(State(state): State<AppState>, _user: AuthUser) -> Response {
 pub async fn mounts(State(state): State<AppState>, _user: AuthUser) -> Response {
     let set = mounts_for(&state).await;
     let items: Vec<_> = set.mounts.iter().map(|m| m.info.clone()).collect();
-    // 分片大小随挂载点清单下发：文件页据此决定整包 PUT 还是 tus 分块（3.2.3.1）
-    let chunk_size_mb = state.config.read().await.media.upload_chunk_size_mb;
+    // 分片大小与失败重试次数随挂载点清单下发：文件页据此决定整包 PUT 还是
+    // tus 分块（3.2.3.1）以及在失败分片上自动重试几次（数据库权威，设置页可改）
+    let upload = *state.upload.read().await;
     // 挂载点版本号（v4.9.2）：配置热重载后前端靠它发现「后端那套挂载点换了」，
     // 不用等用户手动刷新页面。前端只需轻量轮询这个接口比对数字。
     let revision = state
@@ -244,7 +245,8 @@ pub async fn mounts(State(state): State<AppState>, _user: AuthUser) -> Response 
     Json(json!({
         "mounts": items,
         "implicit": set.implicit,
-        "upload_chunk_size_mb": chunk_size_mb,
+        "upload_chunk_size_mb": upload.chunk_size_mb,
+        "upload_retry_count": upload.retry_count,
         "revision": revision,
     }))
     .into_response()

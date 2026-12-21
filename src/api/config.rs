@@ -13,6 +13,7 @@ use serde_json::json;
 use super::auth::AdminUser;
 use crate::AppState;
 use crate::core::config::Config;
+use crate::core::upload_settings::UploadSettings;
 
 /// GET /api/config
 pub async fn get_config(State(state): State<AppState>, _admin: AdminUser) -> Json<Config> {
@@ -72,6 +73,49 @@ pub async fn update_config(
         })),
     )
         .into_response()
+}
+
+/// GET /api/settings/upload：上传运行时设置（分块大小 / 失败重试次数）。
+///
+/// 值以数据库为准（`settings.upload_settings`），不在 config.toml 里热改。
+pub async fn get_upload_settings(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+) -> Json<UploadSettings> {
+    Json(*state.upload.read().await)
+}
+
+/// PUT /api/settings/upload：修改上传设置，先落库再换内存快照。
+pub async fn update_upload_settings(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    payload: Result<Json<UploadSettings>, JsonRejection>,
+) -> Response {
+    let Json(incoming) = match payload {
+        Ok(value) => value,
+        Err(rejection) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("请求体不是合法的上传设置 JSON：{}", rejection.body_text()),
+            );
+        }
+    };
+    if let Err(message) = incoming.validate() {
+        return error(StatusCode::BAD_REQUEST, message);
+    }
+    if let Err(message) = crate::core::upload_settings::save(state.auth.as_ref(), &incoming) {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("保存上传设置失败：{message}"),
+        );
+    }
+    *state.upload.write().await = incoming;
+    Json(json!({
+        "status": "ok",
+        "chunk_size_mb": incoming.chunk_size_mb,
+        "retry_count": incoming.retry_count,
+    }))
+    .into_response()
 }
 
 /// 细节型错误（4xx 参数类）
