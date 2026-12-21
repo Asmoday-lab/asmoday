@@ -43,7 +43,7 @@ import { triggerDownload } from '../lib/download'
 import { sharesApi } from '../api/shares'
 
 import { THUMB_WIDTH, thumbUrl } from '../api/media'
-import { formatDuration, formatSize, formatTime } from '../lib/format'
+import { formatSize, formatTime } from '../lib/format'
 import { playerClearance } from '../lib/player-layout'
 import { currentTrack, player } from '../stores/player'
 import { useTheme } from '../composables/useTheme'
@@ -55,7 +55,7 @@ import {
 } from '../composables/useEditorPrefs'
 import { useScrollLock } from '../composables/useScrollLock'
 import { useToast } from '../composables/useToast'
-import { useUploadQueue, type UploadTask } from '../composables/useUploadQueue'
+import { useUploadQueue } from '../composables/useUploadQueue'
 import { useBackClose } from '../composables/useBackClose'
 import { useKeyboardInset } from '../composables/useKeyboardInset'
 import { useDeferredLoading } from '../composables/useDeferredLoading'
@@ -977,8 +977,8 @@ function clearSearch() {
 /** 分片大小（MiB，0 = 关闭分块）与失败重试次数：跟挂载点清单一起下发（3.2.3.1） */
 const uploadChunkMb = ref(0)
 const uploadRetryCount = ref(5)
-const uploadCollapsed = ref(false)
 let uploadRefreshTimer: number | null = null
+let unsubscribeUploaded: (() => void) | null = null
 
 /** 并发上传可能连续成功多个文件：300ms 防抖只刷一次列表，且只在仍停留原目录时刷新 */
 function scheduleUploadRefresh(dir: string) {
@@ -989,36 +989,17 @@ function scheduleUploadRefresh(dir: string) {
   }, 300)
 }
 
-const {
-  tasks: uploads,
-  stats: uploadStats,
-  enqueue: enqueueUploads,
-  cancelTask,
-  abortAll,
-  retryTask,
-  clearSettled: clearFinishedUploads,
-} = useUploadQueue({
-  chunkMb: () => uploadChunkMb.value,
-  retryCount: () => uploadRetryCount.value,
-  onUploaded: scheduleUploadRefresh,
-})
+// 队列跨路由常驻（全局单例 + App 层进度浮层）：本页只同步上传配置，
+// 并在停留期间订阅「上传完成」刷新当前目录；离开页面不中断传输。
+const uploadQueue = useUploadQueue()
+watch(
+  [uploadChunkMb, uploadRetryCount],
+  ([chunkMb, retryCount]) => uploadQueue.configure({ chunkMb, retryCount }),
+  { immediate: true },
+)
 
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
-
-const uploadHeading = computed(() => {
-  const stats = uploadStats.value
-  if (stats.pendingCount > 0) return t('files.upload.queue', { count: stats.pendingCount })
-  if (stats.failedCount > 0) return t('files.upload.finished')
-  if (stats.cancelledCount > 0) return t('files.upload.stopped')
-  return t('files.upload.completed')
-})
-
-function taskPercent(task: UploadTask): number {
-  if (task.status === 'done') return 100
-  if (task.size <= 0) return 0
-  return Math.min(100, Math.round((task.loaded / task.size) * 100))
-}
 
 function pickFiles() {
   // 只读 / 无上传权限直接拦在入口，不依赖后端 403（设计文档 8.4 第 7 条）
@@ -1048,8 +1029,7 @@ function uploadFiles(files: File[]) {
     showToast(t('files.list.uploadFirst'))
     return
   }
-  uploadCollapsed.value = false
-  enqueueUploads(files, dir)
+  uploadQueue.enqueue(files, dir)
 }
 
 // 列表/画廊严格遵循排序菜单与后端返回顺序；只有 FileBrowser mosaic 横卡网格
@@ -2445,6 +2425,7 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
 }
 
 onMounted(() => {
+  unsubscribeUploaded = uploadQueue.subscribeUploaded(scheduleUploadRefresh)
   probeTimer = window.setInterval(probeMounts, MOUNT_PROBE_MS)
   document.addEventListener('visibilitychange', probeMounts)
   window.addEventListener('keydown', onKeydown)
@@ -2455,6 +2436,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  unsubscribeUploaded?.()
+  unsubscribeUploaded = null
   if (probeTimer !== null) window.clearInterval(probeTimer)
   probeTimer = null
   if (uploadRefreshTimer !== null) window.clearTimeout(uploadRefreshTimer)
@@ -3793,145 +3776,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- 上传进度：批次汇总 + 并发任务列表，整体可折叠（参考 FileBrowser 的信息层次） -->
-    <div
-      v-if="uploads.length"
-      class="absolute right-3 bottom-12 z-40 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-xl"
-      data-testid="upload-panel"
-    >
-      <div class="flex items-start gap-2 px-3 py-2">
-        <div class="min-w-0 flex-1">
-          <div class="flex items-center gap-2">
-            <p class="min-w-0 truncate text-[12px] font-medium text-ink">
-              {{ uploadHeading }}
-            </p>
-            <span class="shrink-0 text-[11px] tabular-nums text-muted">
-              {{ uploadStats.percent }}%
-            </span>
-          </div>
-          <p class="mt-0.5 truncate text-[11px] tabular-nums text-muted">
-            <template v-if="uploadStats.totalBytes > 0">
-              {{ formatSize(uploadStats.loadedBytes) }} / {{ formatSize(uploadStats.totalBytes) }}
-            </template>
-            <template v-if="uploadStats.totalBytes > 0 && uploadStats.speed > 0"> · </template>
-            <template v-if="uploadStats.speed > 0">
-              {{ formatSize(uploadStats.speed) }}/s
-            </template>
-            <template v-if="uploadStats.etaMs !== null">
-              · {{ t('files.upload.remaining', { time: formatDuration(uploadStats.etaMs) }) }}
-            </template>
-          </p>
-        </div>
-        <button
-          v-if="uploadStats.pendingCount > 0"
-          type="button"
-          class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-elevated hover:text-ink"
-          @click="abortAll"
-        >
-          {{ t('files.upload.cancelAll') }}
-        </button>
-        <button
-          v-else
-          type="button"
-          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
-          :title="t('common.action.close')"
-          :aria-label="t('common.action.close')"
-          @click="clearFinishedUploads"
-        >
-          <AppIcon name="close" :size="13" />
-        </button>
-        <button
-          type="button"
-          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
-          :title="uploadCollapsed ? t('files.upload.expand') : t('files.upload.collapse')"
-          :aria-label="uploadCollapsed ? t('files.upload.expand') : t('files.upload.collapse')"
-          :aria-expanded="!uploadCollapsed"
-          @click="uploadCollapsed = !uploadCollapsed"
-        >
-          <AppIcon
-            name="chevronRight"
-            :size="14"
-            class="transition-transform"
-            :class="uploadCollapsed ? '' : 'rotate-90'"
-          />
-        </button>
-      </div>
-
-      <div v-if="!uploadCollapsed">
-        <div class="border-t border-line px-3 py-2">
-          <div class="h-1.5 overflow-hidden rounded-full bg-elevated">
-            <div
-              class="h-full rounded-full bg-accent transition-[width] duration-200"
-              :style="{ width: `${uploadStats.percent}%` }"
-            />
-          </div>
-        </div>
-        <div class="max-h-60 overflow-y-auto border-t border-line">
-          <div
-            v-for="task in uploads"
-            :key="task.id"
-            class="border-b border-line px-3 py-2 last:border-b-0"
-          >
-            <div class="flex items-center gap-2 text-[12px]">
-              <span class="min-w-0 flex-1 truncate text-ink" :title="task.name">
-                {{ task.name }}
-              </span>
-              <button
-                v-if="task.status === 'error' && task.file"
-                type="button"
-                class="shrink-0 text-accent hover:underline"
-                @click="retryTask(task)"
-              >
-                {{ t('files.upload.retry') }}
-              </button>
-              <button
-                v-if="task.status === 'queued' || task.status === 'uploading'"
-                type="button"
-                class="grid size-5 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
-                :title="t('common.action.cancel')"
-                :aria-label="t('common.action.cancel')"
-                @click="cancelTask(task)"
-              >
-                <AppIcon name="close" :size="11" />
-              </button>
-              <span
-                class="shrink-0 tabular-nums"
-                :class="task.status === 'error' ? 'fg-danger' : 'text-muted'"
-              >
-                <template v-if="task.status === 'uploading'">{{ taskPercent(task) }}%</template>
-                <template v-else-if="task.status === 'queued'">
-                  {{ t('files.upload.queued') }}
-                </template>
-                <template v-else-if="task.status === 'done'">{{ t('files.upload.done') }}</template>
-                <template v-else-if="task.status === 'error'">
-                  {{ t('files.upload.failed') }}
-                </template>
-                <template v-else>{{ t('files.upload.cancelled') }}</template>
-              </span>
-            </div>
-            <div class="mt-1 h-1 overflow-hidden rounded-full bg-elevated">
-              <div
-                class="h-full rounded-full transition-[width] duration-200"
-                :class="
-                  task.status === 'error'
-                    ? 'bg-red-400'
-                    : task.status === 'cancelled'
-                      ? 'bg-muted/40'
-                      : 'bg-accent'
-                "
-                :style="{ width: `${task.status === 'error' ? 100 : taskPercent(task)}%` }"
-              />
-            </div>
-            <p
-              v-if="task.status === 'error' && task.error"
-              class="mt-1 break-words text-[11px] leading-snug fg-danger"
-            >
-              {{ task.error }}
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
+    <!-- 上传进度浮层已提升为全局组件（UploadPanel，挂在 App 层）：切页面不丢队列 -->
 
     <!-- 轻提示 -->
     <Transition name="fade">

@@ -13,14 +13,17 @@ import MediaLightbox from './components/MediaLightbox.vue'
 import MusicBar from './components/MusicBar.vue'
 import PasswordInput from './components/PasswordInput.vue'
 import ShareDialog from './components/ShareDialog.vue'
+import UploadPanel from './components/UploadPanel.vue'
 import { currentTrack, player } from './stores/player'
 import { authApi } from './api/auth'
 import { useTheme, type ThemeMode } from './composables/useTheme'
 import { useBackClose } from './composables/useBackClose'
+import { useUploadQueue } from './composables/useUploadQueue'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const uploadQueue = useUploadQueue()
 
 // 主题切换入口统一收在右上角账号菜单里（设计文档 8.2：侧边栏底部不得留孤立图标）
 const { mode: themeMode, setTheme } = useTheme()
@@ -141,6 +144,8 @@ watch(
 
 async function logout() {
   accountOpen.value = false
+  // 登出即放弃未完成的上传（先取消再清会话，避免退出后还挂着 401 的失败任务）
+  uploadQueue.abortAll()
   try {
     await authApi.logout()
   } finally {
@@ -290,6 +295,9 @@ const playerSpace = computed(() => {
 
     <!-- 全局音乐播放条（跨页面常驻） -->
     <MusicBar />
+
+    <!-- 全局上传进度浮层（跨页面常驻；队列本体在 useUploadQueue 单例） -->
+    <UploadPanel />
 
     <!-- 全局媒体灯箱（单实例，Teleport 到 body；文件管理与相册共用） -->
     <MediaLightbox />

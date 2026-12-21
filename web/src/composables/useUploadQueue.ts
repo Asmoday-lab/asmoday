@@ -1,5 +1,5 @@
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { computed, reactive, ref } from 'vue'
+import { i18n } from '../lib/i18n'
 import { tusApi } from '../api/files'
 import { ApiError, messageFromBody } from '../lib/errors'
 import { withBase } from '../lib/base'
@@ -35,13 +35,11 @@ export interface UploadStats {
   etaMs: number | null
 }
 
-export interface UseUploadQueueOptions {
-  /** 当前分块阈值（MiB）；0 = 整包 PUT */
-  chunkMb: () => number
-  /** 单个分片/整包失败后的自动重试次数；0 = 不重试（默认后端 5，上限 20） */
-  retryCount: () => number
-  /** 单文件上传成功（并发下可能连续触发，调用方自行防抖） */
-  onUploaded?: (dir: string) => void
+export interface UploadQueueConfig {
+  /** 分块阈值（MiB）；0 = 整包 PUT */
+  chunkMb: number
+  /** 单个分片/整包失败后的自动重试次数；0 = 不重试（默认 5，上限 20） */
+  retryCount: number
 }
 
 /**
@@ -58,10 +56,23 @@ const RETRY_BASE_DELAY_MS = 1000
 const RETRY_MAX_DELAY_MS = 20000
 const MAX_RETRY_COUNT = 20
 
-export function useUploadQueue(options: UseUploadQueueOptions) {
-  const { t } = useI18n()
+function t(key: string): string {
+  return i18n.global.t(key)
+}
+
+/**
+ * 上传队列实现。
+ *
+ * 传输状态活在页面组件之外（模块级单例，`useUploadQueue()` 取用），
+ * 参考 FileBrowser 的 UploadManager：路由切换只会卸载进度 UI，
+ * 不会中断 XHR/tus 请求，也不会丢掉队列；进度浮层挂在 App 层。
+ * 只有刷新/关闭标签页才会随页面销毁（beforeunload 仍有未完成任务时提示）。
+ */
+function createUploadQueue() {
   const tasks = ref<UploadTask[]>([])
   const speed = ref(0)
+  const config: UploadQueueConfig = { chunkMb: 0, retryCount: 5 }
+  const uploadedListeners = new Set<(dir: string) => void>()
 
   const pending: number[] = []
   const active = new Set<number>()
@@ -70,7 +81,6 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
   const removalTimers = new Map<number, number>()
 
   let nextId = 0
-  let disposed = false
   let speedTimer: number | null = null
   let lastSampleAt = 0
   let lastSampleBytes = 0
@@ -129,12 +139,12 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
   }
 
   function isCancelled(task: UploadTask, signal: AbortSignal): boolean {
-    return disposed || signal.aborted || task.status === 'cancelled'
+    return signal.aborted || task.status === 'cancelled'
   }
 
   /** 本次自动重试上限；配置值异常时夹到合法区间，防止失控长等 */
   function maxRetries(): number {
-    const value = Math.floor(Number(options.retryCount()) || 0)
+    const value = Math.floor(Number(config.retryCount) || 0)
     return Math.max(0, Math.min(MAX_RETRY_COUNT, value))
   }
 
@@ -309,7 +319,7 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
     task: UploadTask,
     signal: AbortSignal,
   ): Promise<void> {
-    const chunkSize = Math.max(1, options.chunkMb()) * 1024 * 1024
+    const chunkSize = Math.max(1, config.chunkMb) * 1024 * 1024
     let sessionUrl = readTusSession(dir, file)
     try {
       let offset = 0
@@ -400,7 +410,7 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
     task: UploadTask,
     signal: AbortSignal,
   ): Promise<void> {
-    const chunkMb = options.chunkMb()
+    const chunkMb = config.chunkMb
     if (chunkMb > 0 && file.size > chunkMb * 1024 * 1024) {
       return uploadChunked(file, dir, task, signal)
     }
@@ -481,7 +491,7 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
       if (isCancelled(task, controller.signal)) return
       task.loaded = task.size
       task.status = 'done'
-      options.onUploaded?.(task.dir)
+      for (const listener of uploadedListeners) listener(task.dir)
     } catch (err) {
       if (isCancelled(task, controller.signal)) return
       task.status = 'error'
@@ -489,18 +499,15 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
     } finally {
       controllers.delete(task.id)
       active.delete(task.id)
-      if (!disposed) {
-        // 取消可能来自 await 期间的 cancelTask/abortAll，TS 控制流看不到这层外部修改
-        const finalStatus = task.status as UploadStatus
-        if (finalStatus === 'done') scheduleRemoval(task.id, DONE_LINGER_MS)
-        else if (finalStatus === 'cancelled') scheduleRemoval(task.id, CANCELLED_LINGER_MS)
-      }
+      // 取消可能来自 await 期间的 cancelTask/abortAll，TS 控制流看不到这层外部修改
+      const finalStatus = task.status as UploadStatus
+      if (finalStatus === 'done') scheduleRemoval(task.id, DONE_LINGER_MS)
+      else if (finalStatus === 'cancelled') scheduleRemoval(task.id, CANCELLED_LINGER_MS)
       pump()
     }
   }
 
   function pump() {
-    if (disposed) return
     while (active.size < UPLOAD_CONCURRENCY && pending.length > 0) {
       const id = pending.shift()!
       const task = taskById.get(id)
@@ -516,7 +523,7 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
   }
 
   function enqueue(files: File[], dir: string) {
-    if (!files.length || disposed) return
+    if (!files.length) return
     for (const file of files) {
       const task = reactive<UploadTask>({
         id: ++nextId,
@@ -562,7 +569,7 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
   }
 
   function retryTask(task: UploadTask) {
-    if (task.status !== 'error' || !task.file || disposed) return
+    if (task.status !== 'error' || !task.file) return
     const timer = removalTimers.get(task.id)
     if (timer !== undefined) {
       window.clearTimeout(timer)
@@ -593,22 +600,23 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
     event.returnValue = ''
   }
 
-  onMounted(() => {
-    window.addEventListener('beforeunload', onBeforeUnload)
-  })
+  /** 同步服务端下发的分块大小与重试次数（配置保存在队列自身，不依赖发起页存活） */
+  function configure(next: Partial<UploadQueueConfig>) {
+    if (typeof next.chunkMb === 'number' && Number.isFinite(next.chunkMb)) {
+      config.chunkMb = Math.max(0, next.chunkMb)
+    }
+    if (typeof next.retryCount === 'number' && Number.isFinite(next.retryCount)) {
+      config.retryCount = Math.max(0, next.retryCount)
+    }
+  }
 
-  onBeforeUnmount(() => {
-    disposed = true
-    window.removeEventListener('beforeunload', onBeforeUnload)
-    for (const controller of controllers.values()) controller.abort()
-    controllers.clear()
-    for (const timer of removalTimers.values()) window.clearTimeout(timer)
-    removalTimers.clear()
-    pending.length = 0
-    stopSpeedTimer()
-    tasks.value = []
-    taskById.clear()
-  })
+  /** 单文件上传成功通知（并发下可能连续触发，调用方自行防抖）；返回退订函数 */
+  function subscribeUploaded(listener: (dir: string) => void): () => void {
+    uploadedListeners.add(listener)
+    return () => {
+      uploadedListeners.delete(listener)
+    }
+  }
 
   return {
     tasks,
@@ -618,5 +626,26 @@ export function useUploadQueue(options: UseUploadQueueOptions) {
     abortAll,
     retryTask,
     clearSettled,
+    configure,
+    subscribeUploaded,
+    onBeforeUnload,
   }
+}
+
+export type UploadQueue = ReturnType<typeof createUploadQueue>
+
+let instance: UploadQueue | null = null
+
+/**
+ * 取全局唯一上传队列（懒初始化）。类比 FileBrowser 的模块级 UploadManager：
+ * 队列属于应用而不是某个页面，切路由、开关预览都不会动到它。
+ */
+export function useUploadQueue(): UploadQueue {
+  if (!instance) {
+    instance = createUploadQueue()
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', instance.onBeforeUnload)
+    }
+  }
+  return instance
 }
