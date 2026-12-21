@@ -409,9 +409,7 @@ fn write_archive_file<R: Read + ?Sized>(
             .checked_add(read as u64)
             .ok_or_else(|| FsError::TooLarge("解压数据量异常".to_string()))?;
         if written > declared_size {
-            return Err(FsError::BadRequest(
-                "压缩包条目大小与声明不符".to_string(),
-            ));
+            return Err(FsError::BadRequest("压缩包条目大小与声明不符".to_string()));
         }
         writer
             .write_all(&buf[..read])
@@ -642,14 +640,15 @@ mod tests {
         // "测试.txt" 的 GBK 字节（没有 UTF-8 标志位的 Windows zip）
         let raw = [0xB2, 0xE2, 0xCA, 0xD4, b'.', b't', b'x', b't'];
         assert_eq!(decode_zip_name(&raw).as_deref(), Some("测试.txt"));
-        assert_eq!(decode_zip_name("ok.txt".as_bytes()).as_deref(), Some("ok.txt"));
+        assert_eq!(
+            decode_zip_name("ok.txt".as_bytes()).as_deref(),
+            Some("ok.txt")
+        );
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "asmoday-extract-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("asmoday-extract-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -657,8 +656,8 @@ mod tests {
 
     fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
         let mut writer = zip::write::ZipWriter::new(File::create(path).unwrap());
-        let options = zip::write::FileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let options =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for (name, data) in entries {
             writer.start_file(*name, options).unwrap();
             writer.write_all(data).unwrap();
@@ -726,7 +725,10 @@ mod tests {
         std::fs::write(overwrite_dest.join("dir/a.txt"), b"old").unwrap();
         let summary = extract(&zip_path, &overwrite_dest, OnConflict::Overwrite).unwrap();
         assert_eq!(summary.files, 2);
-        assert_eq!(std::fs::read(overwrite_dest.join("dir/a.txt")).unwrap(), b"hello");
+        assert_eq!(
+            std::fs::read(overwrite_dest.join("dir/a.txt")).unwrap(),
+            b"hello"
+        );
 
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -1109,7 +1109,9 @@ async fn extract_inner(
         path_guard::resolve_child(mount, &parent_display, folder)?
     };
 
-    let _guard = state.path_locks.acquire(&[archive.clone(), parent_canon, dest.clone()])?;
+    let _guard = state
+        .path_locks
+        .acquire(&[archive.clone(), parent_canon, dest.clone()])?;
 
     let archive_for_task = archive;
     let dest_for_task = dest.clone();
