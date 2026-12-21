@@ -120,6 +120,17 @@ export interface BatchResponse {
   summary: { ok: number; failed: number; skipped: number }
 }
 
+/** 解压结果（zip / tar / tar.gz） */
+export interface ExtractResponse {
+  ok: boolean
+  /** 实际落盘目录 */
+  dest: string
+  files: number
+  dirs: number
+  skipped: number
+  bytes: number
+}
+
 export interface FileStat {
   path: string
   name: string
@@ -370,6 +381,17 @@ export const filesApi = {
     postJson<BatchResponse>('/api/files/copy', {
       paths,
       dest_path: destPath,
+      on_conflict: onConflict,
+    }),
+
+  /**
+   * 解压压缩包（zip / tar / tar.gz）。
+   * `destFolder` 为压缩包所在目录下的子目录名，空串表示直接解压到当前目录。
+   */
+  extract: (path: string, destFolder: string, onConflict: OnConflict) =>
+    postJson<ExtractResponse>('/api/files/extract', {
+      path,
+      dest_folder: destFolder,
       on_conflict: onConflict,
     }),
 

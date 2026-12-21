@@ -23,6 +23,7 @@ import AppIcon from '../components/AppIcon.vue'
 import type { IconName } from '../components/icons'
 import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
 import EditorMenu from '../components/EditorMenu.vue'
+import ExtractDialog from '../components/ExtractDialog.vue'
 import FileOpsDialogs, { type FileOpDone } from '../components/FileOpsDialogs.vue'
 import FilePreviewPane from '../components/FilePreviewPane.vue'
 import VirtualGrid from '../components/VirtualGrid.vue'
@@ -79,6 +80,9 @@ const menu = ref<{ x: number; y: number; entry: EntryInfo } | null>(null)
  * 这里只负责把「点的是谁」翻译成组件的方法调用，操作完成后由 `onOpsDone` 刷新列表。
  */
 const ops = ref<InstanceType<typeof FileOpsDialogs> | null>(null)
+
+/** 解压弹窗（zip / tar / tar.gz）：成功后由 `onExtractDone` 刷新当前目录 */
+const extractDialog = ref<InstanceType<typeof ExtractDialog> | null>(null)
 
 function openMenu(event: MouseEvent, entry: EntryInfo) {
   menu.value = { x: event.clientX, y: event.clientY, entry }
@@ -162,6 +166,23 @@ function menuDownload() {
   if (entry) downloadEntry(entry)
 }
 
+/** 可解压的压缩包：与后端 archive_extract 支持的扩展名一致 */
+const EXTRACT_NAME_RE = /\.(zip|tar\.gz|tgz|tar)$/i
+
+function canExtractEntry(entry: EntryInfo): boolean {
+  return !isFolderEntry(entry) && EXTRACT_NAME_RE.test(entry.name)
+}
+
+function menuExtract() {
+  const entry = menu.value?.entry
+  menu.value = null
+  if (entry) extractDialog.value?.open({ name: entry.name, path: entry.path })
+}
+
+async function onExtractDone() {
+  await open(currentPath.value)
+}
+
 // ---------------- 分享 / 图床直链（设计文档 3.1 / 3.2） ----------------
 // 分享表单已抽成全局单例（components/ShareDialog.vue），这里只负责唤起。
 
@@ -211,6 +232,15 @@ const fileMenuItems = computed<ContextMenuItem[]>(() => {
   items.push({ id: 'terminal', label: t('files.menu.terminal'), icon: 'terminal' })
   // 目录也能下载：后端打包成流式 zip（v4.4.9）
   items.push({ id: 'download', label: t('files.menu.download'), icon: 'archive' })
+  if (canExtractEntry(entry)) {
+    items.push({
+      id: 'extract',
+      label: t('files.menu.extract'),
+      icon: 'folderOpen',
+      disabled: !canWrite.value,
+      hint,
+    })
+  }
   // 分享/图床直链都是创建分享
   items.push({ id: 'share', label: t('files.menu.share'), icon: 'share' })
   if (entry.kind === 'image' && !isFolderEntry(entry)) {
@@ -262,6 +292,9 @@ function onMenuSelect(id: string) {
       break
     case 'download':
       menuDownload()
+      break
+    case 'extract':
+      menuExtract()
       break
     case 'share':
       menuShare()
@@ -583,6 +616,20 @@ function confirmBulkDownload() {
   const targets = bulkDownloadConfirm.value ?? []
   bulkDownloadConfirm.value = null
   if (targets.length) runBulkDownload(targets)
+}
+
+/** 多选栏里的「解压」：只在恰好选中一个可解压的压缩包时出现（移动端主入口） */
+const extractTarget = computed<EntryInfo | null>(() => {
+  if (!selectMode.value || selection.value.length !== 1) return null
+  const entry = selectedEntries.value[0]
+  return entry && canExtractEntry(entry) ? entry : null
+})
+
+function extractSelected() {
+  const entry = extractTarget.value
+  if (!entry) return
+  exitSelect()
+  extractDialog.value?.open({ name: entry.name, path: entry.path })
 }
 
 // ---------------- 删除 / 属性（弹窗实现在 components/FileOpsDialogs.vue） ----------------
@@ -2072,7 +2119,8 @@ useScrollLock(
         createDialog.value ||
         bulkDownloadConfirm.value ||
         // 变更弹窗（重命名/移动复制/删除/属性）在 FileOpsDialogs 里，问它有没有开着
-        ops.value?.isOpen,
+        ops.value?.isOpen ||
+        extractDialog.value?.isOpen,
     ),
   ),
 )
@@ -3618,6 +3666,17 @@ onBeforeUnmount(() => {
                 <span>{{ t('files.select.download') }}</span>
               </button>
               <button
+                v-if="extractTarget"
+                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                :disabled="!canWrite"
+                :title="canWrite ? '' : t('files.readonly.tooltip')"
+                data-testid="select-extract"
+                @click="extractSelected"
+              >
+                <AppIcon name="folderOpen" :size="12" />
+                <span>{{ t('files.select.extract') }}</span>
+              </button>
+              <button
                 class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
                 :disabled="!canMoveCopy"
                 :title="canMoveCopy ? '' : t('files.readonly.tooltip')"
@@ -3685,6 +3744,14 @@ onBeforeUnmount(() => {
       :start-dir="currentPath"
       :roots="roots"
       @done="onOpsDone"
+      @toast="showToast"
+    />
+
+    <!-- 解压压缩包（zip / tar / tar.gz）：入口在条目右键菜单与多选操作栏（移动端长按进入多选） -->
+    <ExtractDialog
+      ref="extractDialog"
+      :current-dir="currentPath"
+      @done="onExtractDone"
       @toast="showToast"
     />
 

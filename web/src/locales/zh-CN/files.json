@@ -108,6 +108,7 @@
     "open": "打开",
     "terminal": "在终端中打开",
     "download": "下载",
+    "extract": "解压…",
     "share": "分享…",
     "directLink": "复制图床直链",
     "delete": "删除…",
@@ -124,6 +125,22 @@
     "newFile": "新建文件…",
     "upload": "上传文件…",
     "paste": "粘贴 {count} 项"
+  },
+  "extract": {
+    "title": "解压压缩包",
+    "folderLabel": "目标文件夹",
+    "folderPlaceholder": "文件夹名",
+    "direct": "直接解压到当前目录",
+    "conflictLabel": "同名文件冲突时",
+    "conflictRename": "自动重命名",
+    "conflictSkip": "跳过",
+    "conflictOverwrite": "覆盖",
+    "formats": "支持 zip、tar、tar.gz / tgz；加密包、分卷与嵌套压缩不支持，符号链接和特殊文件会被跳过。",
+    "working": "解压中…",
+    "submit": "开始解压",
+    "done": "已解压 {files} 个文件",
+    "doneSkipped": "已解压 {files} 个文件，跳过 {skipped} 项",
+    "failed": "解压失败"
   },
   "delete": {
     "titleDir": "删除目录",
@@ -260,6 +277,7 @@
     "count": "已选 {count} 项",
     "cancel": "取消",
     "download": "下载",
+    "extract": "解压",
     "move": "移动",
     "copy": "复制",
     "delete": "删除",

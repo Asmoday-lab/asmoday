@@ -1312,6 +1312,7 @@ fn protected_routes() -> Router<AppState> {
         // 文件变更（设计文档 6.2）：全部走「归属校验 → 只读拦截 → per-path 锁」
         .route("/api/files/mkdir", post(api::files_mutate::mkdir))
         .route("/api/files/touch", post(api::files_mutate::touch))
+        .route("/api/files/extract", post(api::files_mutate::extract))
         .route("/api/files/rename", post(api::files_mutate::rename))
         .route("/api/files/move", post(api::files_mutate::move_entries))
         .route("/api/files/copy", post(api::files_mutate::copy_entries))

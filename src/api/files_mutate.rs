@@ -10,6 +10,7 @@
 //! POST /api/files/delete        { mount_id?, paths[], confirm_name? | confirm_token? }
 //! GET  /api/files/stat?path=
 //! POST /api/files/hash          { mount_id?, path }
+//! POST /api/files/extract       { mount_id?, path, dest_folder, on_conflict }
 //! ```
 //!
 //! 每个 handler 都走同一条流水线：
@@ -1037,6 +1038,103 @@ async fn hash_inner(state: &AppState, _user: &AuthUser, body: HashBody) -> Resul
         "algorithm": "sha1",
         "hash": digest,
         "size": meta.len(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// 解压（zip / tar / tar.gz）
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ExtractBody {
+    #[serde(default)]
+    pub mount_id: Option<String>,
+    pub path: String,
+    /// 解压到压缩包所在目录下的这个子目录；空串表示直接解压到当前目录
+    #[serde(default)]
+    pub dest_folder: String,
+    #[serde(default)]
+    pub on_conflict: OnConflict,
+}
+
+/// POST /api/files/extract：把 zip / tar / tar.gz 解压到同目录（或指定子目录）
+pub async fn extract(
+    State(state): State<AppState>,
+    user: AuthUser,
+    Json(body): Json<ExtractBody>,
+) -> Response {
+    match extract_inner(&state, &user, body).await {
+        Ok(value) => ok_json(value),
+        Err(err) => fail(err),
+    }
+}
+
+async fn extract_inner(
+    state: &AppState,
+    _user: &AuthUser,
+    body: ExtractBody,
+) -> Result<Value, FsError> {
+    let set = mounts_of(state).await;
+    let mount = pick_mount(&set, body.mount_id.as_deref(), &body.path)?;
+    mount.ensure_writable()?;
+
+    let archive = path_guard::resolve_existing(mount, &body.path)?;
+    let meta = std::fs::metadata(&archive)
+        .map_err(|err| FsError::Io(format!("读取压缩包信息失败：{err}")))?;
+    if !meta.is_file() {
+        return Err(FsError::BadRequest("只能解压文件".to_string()));
+    }
+    if path_guard::is_part_path(&archive) {
+        return Err(FsError::NotFound("文件不存在".to_string()));
+    }
+
+    // 落盘一律限制在压缩包所在目录内：即使 follow_symlinks 放开了读链接，
+    // 也不能顺着软链接把解压结果写到挂载点外（与 ensure_child_link_safe 同口径）。
+    let parent = archive
+        .parent()
+        .ok_or_else(|| FsError::BadRequest("压缩包缺少所在目录".to_string()))?;
+    let parent_canon = std::fs::canonicalize(parent)
+        .map_err(|err| fs::map_io_error(&err, "解析压缩包所在目录失败"))?;
+    let root = mount.canon_root()?;
+    if !path_guard::within(&parent_canon, root) {
+        return Err(FsError::PathTraversal(
+            "压缩包所在目录不在挂载点内，已拒绝解压".to_string(),
+        ));
+    }
+    let parent_display = fs::normalize_display(&parent_canon);
+    let folder = body.dest_folder.trim();
+    let dest = if folder.is_empty() {
+        parent_canon.clone()
+    } else {
+        path_guard::resolve_child(mount, &parent_display, folder)?
+    };
+
+    let _guard = state.path_locks.acquire(&[archive.clone(), parent_canon, dest.clone()])?;
+
+    let archive_for_task = archive;
+    let dest_for_task = dest.clone();
+    let conflict = body.on_conflict;
+    let summary = blocking(move || {
+        crate::core::archive_extract::extract(&archive_for_task, &dest_for_task, conflict)
+    })
+    .await?;
+
+    // 目标目录与父目录都可能新增了条目：作废目录快照与媒体索引新鲜窗口。
+    let dest_display = fs::normalize_display(&dest);
+    state.dir_cache.forget(&dest_display);
+    crate::api::files::forget_parent_snapshot(state, &dest);
+    state.media_index.with_conn(|conn| {
+        crate::core::media_index::forget_dir(conn, &dest_display)?;
+        crate::core::media_index::invalidate(conn)
+    });
+
+    Ok(json!({
+        "ok": true,
+        "dest": dest_display,
+        "files": summary.files,
+        "dirs": summary.dirs,
+        "skipped": summary.skipped,
+        "bytes": summary.bytes,
     }))
 }
 

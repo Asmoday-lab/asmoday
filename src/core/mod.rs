@@ -1,6 +1,7 @@
 //! 核心域逻辑（配置、文件系统、PTY 会话、缩略图、认证、TOTP、代理、WebDAV 等）。
 
 pub mod archive;
+pub mod archive_extract;
 pub mod audio_tags;
 pub mod auth;
 pub mod bt;

@@ -108,6 +108,7 @@
     "open": "Open",
     "terminal": "Open in terminal",
     "download": "Download",
+    "extract": "Extract…",
     "share": "Share…",
     "directLink": "Copy image URL",
     "delete": "Delete…",
@@ -124,6 +125,22 @@
     "newFile": "New file…",
     "upload": "Upload files…",
     "paste": "Paste {count} item(s)"
+  },
+  "extract": {
+    "title": "Extract archive",
+    "folderLabel": "Destination folder",
+    "folderPlaceholder": "Folder name",
+    "direct": "Extract directly into the current folder",
+    "conflictLabel": "On name conflict",
+    "conflictRename": "Rename automatically",
+    "conflictSkip": "Skip",
+    "conflictOverwrite": "Overwrite",
+    "formats": "Supports zip, tar, tar.gz / tgz. Encrypted, split, and nested archives are not supported; symlinks and special entries are skipped.",
+    "working": "Extracting…",
+    "submit": "Extract",
+    "done": "Extracted {files} file(s)",
+    "doneSkipped": "Extracted {files} file(s), skipped {skipped} item(s)",
+    "failed": "Extraction failed"
   },
   "delete": {
     "titleDir": "Delete folder",
@@ -260,6 +277,7 @@
     "count": "{count} selected",
     "cancel": "Cancel",
     "download": "Download",
+    "extract": "Extract",
     "move": "Move",
     "copy": "Copy",
     "delete": "Delete",

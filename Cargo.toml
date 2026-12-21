@@ -96,6 +96,13 @@ dav-server = { version = "0.11", default-features = false, features = ["localfs"
 # dav-server 的 `DavFile::write_buf` 签名里要写 `Box<dyn bytes::Buf>`（本来就在依赖树里）
 bytes = "1"
 crc32fast = "1"
+# 服务端解压（zip / tar / tar.gz）：只做解压，不引 bzip2 / xz / zstd / 7z / rar。
+# zip 默认特性会带 bzip2 / zstd / aes（C 依赖与体积），这里只留纯 Rust deflate；
+# flate2 本来就在依赖树里（tower-http gzip），显式声明只用于解 tar.gz。
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+# tar 默认开 xattr 特性，解压用不到，关掉少一个依赖。
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
 heifer = { version = "0.3.26", features = ["image"] }
 fast_image_resize = "6.1.0"
 # BitTorrent 引擎（BEP 3 / 9 / 10 / 11 / 19 / 52，DHT + PEX + LSD + uTP）。
