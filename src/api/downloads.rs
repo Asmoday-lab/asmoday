@@ -430,7 +430,10 @@ pub async fn set_tracker_sync(
         Some(raw) => match crate::core::tracker_sync::normalize_custom_url(raw) {
             Ok(url) => Some(url),
             Err(err) => {
-                return error(StatusCode::BAD_REQUEST, format!("自定义订阅地址无效：{err}"));
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    format!("自定义订阅地址无效：{err}"),
+                );
             }
         },
         None => None,
@@ -442,9 +445,12 @@ pub async fn set_tracker_sync(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut next = guard.subs.clone();
-        if let Some(url) = requested_custom_url && url != next.custom_url {
+        if let Some(url) = requested_custom_url
+            && url != next.custom_url
+        {
             // 换了地址：旧缓存属于旧地址，不能继续参与合并
-            next.caches.remove(crate::core::tracker_sync::CUSTOM_SOURCE_ID);
+            next.caches
+                .remove(crate::core::tracker_sync::CUSTOM_SOURCE_ID);
             next.custom_url = url;
         }
         let custom_requested = body

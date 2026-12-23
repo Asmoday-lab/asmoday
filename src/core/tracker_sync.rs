@@ -208,7 +208,9 @@ pub fn merge_effective(manual: &[String], subs: &TrackerSubscriptions) -> Vec<St
             raw.extend(cache.entries.iter().cloned());
         }
     }
-    if subs.custom_enabled() && let Some(cache) = subs.caches.get(CUSTOM_SOURCE_ID) {
+    if subs.custom_enabled()
+        && let Some(cache) = subs.caches.get(CUSTOM_SOURCE_ID)
+    {
         raw.extend(cache.entries.iter().cloned());
     }
     normalize_trackers(&raw).trackers
