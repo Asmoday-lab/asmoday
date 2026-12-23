@@ -1519,9 +1519,7 @@ fn spawn_tracker_sync(state: AppState) {
                     && !guard.subs.enabled.is_empty()
                     && guard.subs.is_due(core::tracker_sync::now_unix())
             };
-            if should_try
-                && let Err(err) = api::downloads::run_tracker_update(&state, true).await
-            {
+            if should_try && let Err(err) = api::downloads::run_tracker_update(&state, true).await {
                 crate::log_warn!("tracker auto-update failed: {err}");
             }
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;

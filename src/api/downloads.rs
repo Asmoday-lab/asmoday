@@ -568,7 +568,11 @@ pub(crate) async fn run_tracker_update(
         len
     };
     for failure in &failed {
-        crate::log_warn!("tracker sync failed for {}: {}", failure.id, failure.message);
+        crate::log_warn!(
+            "tracker sync failed for {}: {}",
+            failure.id,
+            failure.message
+        );
     }
     crate::log_info!(
         "tracker sync finished: {} updated, {} failed, {} effective tracker(s)",

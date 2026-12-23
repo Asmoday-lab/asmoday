@@ -132,8 +132,7 @@ impl TrackerSubscriptions {
         self.interval_hours = self
             .interval_hours
             .clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS);
-        self
-            .caches
+        self.caches
             .retain(|id, _| TRACKER_SOURCES.iter().any(|preset| preset.id == id));
         for cache in self.caches.values_mut() {
             let entries = std::mem::take(&mut cache.entries);
@@ -178,7 +177,9 @@ pub struct TrackerState {
 pub fn merge_effective(manual: &[String], subs: &TrackerSubscriptions) -> Vec<String> {
     let mut raw: Vec<String> = manual.to_vec();
     for preset in TRACKER_SOURCES {
-        if subs.is_enabled(preset.id) && let Some(cache) = subs.caches.get(preset.id) {
+        if subs.is_enabled(preset.id)
+            && let Some(cache) = subs.caches.get(preset.id)
+        {
             raw.extend(cache.entries.iter().cloned());
         }
     }
@@ -298,8 +299,7 @@ impl TrackerFetcher {
     }
 
     async fn fetch_one(&self, raw_url: &str) -> Result<Vec<String>, String> {
-        let mut url = reqwest::Url::parse(raw_url)
-            .map_err(|err| format!("URL 不合法：{err}"))?;
+        let mut url = reqwest::Url::parse(raw_url).map_err(|err| format!("URL 不合法：{err}"))?;
         for _ in 0..=MAX_REDIRECTS {
             validate_source_url(&url)?;
             let response = self
