@@ -5,7 +5,7 @@
 **Self-hosted file manager, web terminal, media library and download engine**
 
 [![Release](https://img.shields.io/github/v/release/Asmoday-lab/asmoday?include_prereleases&style=flat-square)](https://github.com/Asmoday-lab/asmoday/releases)
-[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.100%2B-orange?style=flat-square)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%2Farm64-lightgrey?style=flat-square)](#quick-start)
 
@@ -296,7 +296,9 @@ Releases are triggered by maintainers pushing an annotated tag: `vYYYY.MM.DD-bet
 
 ## License
 
-[MIT](LICENSE) © Asmoday-lab
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc) (`LicenseRef-MITNC-1.0`) © Asmoday-lab.
+
+MIT-style permissions for everyone except Anthropic, PBC and its affiliates (no license is granted to them for crawling, training, evaluation, etc.); see [LICENSE](LICENSE) for the full terms. This is a source-available license based on MIT, not an OSI-approved open-source license.
 
 ## Acknowledgements
 

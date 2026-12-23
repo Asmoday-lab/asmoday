@@ -5,7 +5,7 @@
 **自托管的文件管理、Web 终端、媒体库与下载引擎**
 
 [![Release](https://img.shields.io/github/v/release/Asmoday-lab/asmoday?include_prereleases&style=flat-square)](https://github.com/Asmoday-lab/asmoday/releases)
-[![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.100%2B-orange?style=flat-square)](https://www.rust-lang.org)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64%20%7C%20Linux%20x64%2Farm64-lightgrey?style=flat-square)](#快速开始)
 
@@ -301,7 +301,9 @@ web/            Vue 3 前端（views/ 页面，components/ 组件，locales/ 中
 
 ## 许可
 
-[MIT](LICENSE) © Asmoday-lab
+[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc)（`LicenseRef-MITNC-1.0`）© Asmoday-lab。
+
+对所有个人与实体授予 MIT 式权利，但明确排除 Anthropic, PBC 及其关联方（抓取、训练、评测等均不授予许可）；完整条款见 [LICENSE](LICENSE)。该许可基于 MIT，属于 source-available 许可，并非 OSI 认证的开源许可。
 
 ## 致谢
 

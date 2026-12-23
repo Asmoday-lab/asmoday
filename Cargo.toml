@@ -6,6 +6,9 @@ edition = "2024"
 # 只会掩盖版本漂移。真正用到的标准库下限仍是 1.89 的 `File::try_lock`（单实例锁靠它）。
 # 再低就得引第三方 crate 或退回 SQLite 排他锁的老路。
 rust-version = "1.100"
+# MIT + NO CLAUDE License (MITNC-1.0)；自定义 SPDX 标识为 LicenseRef-MITNC-1.0。
+# Cargo 的 license 与 license-file 互斥，这里用 license-file 指向根目录 LICENSE。
+license-file = "LICENSE"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
