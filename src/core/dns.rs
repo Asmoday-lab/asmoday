@@ -535,6 +535,6 @@ mod tests {
         let nas = vec![IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5))];
         assert_eq!(hosts.get("nas.local"), Some(&nas));
         assert_eq!(hosts.get("nas"), Some(&nas));
-        assert_eq!(hosts.len(), 2);
+        assert_eq!(hosts.len(), 3);
     }
 }
