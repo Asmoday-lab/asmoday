@@ -11,8 +11,9 @@
 // 全局分配器（设计文档 9.1：单二进制 + 低尾延迟）。
 //
 // 只换分配器、不改任何调用点：`mimalloc` 实现的就是 `GlobalAlloc`，所以 `Vec` /
-// `String` / `Box` 全部照旧。musl 目标（静态链接）用系统分配器，原因见 Cargo.toml。
-#[cfg(not(target_env = "musl"))]
+// `String` / `Box` 全部照旧。musl 目标（静态链接）与 Android 目标用系统分配器，
+// 原因见 Cargo.toml。
+#[cfg(all(not(target_env = "musl"), not(target_os = "android")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -563,7 +564,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         // 重定向由 download::send_following 自己跟：reqwest 的自动跟随会在
         // 跨源跳转时丢掉 Cookie / Referer / Authorization（插件传下来的鉴权头
         // 就白给了），而 aria2 的 `--header` 是每一跳原样重发的
-        core::dns::configure(reqwest::Client::builder())
+        reqwest::Client::builder()
             .user_agent("aria2/1.37.0")
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -598,7 +599,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             4,
         )),
         mounts_cache: Arc::new(tokio::sync::Mutex::new(None)),
-        http: core::dns::configure(reqwest::Client::builder())
+        http: reqwest::Client::builder()
             .user_agent("Asmoday/0.1 (reverse-proxy)")
             .build()
             .map_err(|e| format!("failed to build HTTP client: {e}"))?,

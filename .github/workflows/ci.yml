@@ -118,6 +118,7 @@ jobs:
           cp dist/x86_64-pc-windows-msvc/asmoday-x86_64-pc-windows-msvc.zip final_release/ || true
           cp dist/x86_64-unknown-linux-musl/asmoday-x86_64-unknown-linux-musl.tar.gz final_release/ || true
           cp dist/aarch64-unknown-linux-musl/asmoday-aarch64-unknown-linux-musl.tar.gz final_release/ || true
+          cp dist/aarch64-linux-android/asmoday-aarch64-linux-android.tar.gz final_release/ || true
 
           if [ -z "$(ls -A final_release)" ]; then
             echo "Error: 没有找到任何有效的构建产物！"

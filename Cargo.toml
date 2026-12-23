@@ -59,9 +59,11 @@ dirs = "6"
 # 缩略图解码/缩放（只处理静态图片；视频封面走外部可选 FFmpeg 截帧，不链接 libav*）
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico"] }
 # 聚合服务反代。TLS 按目标平台分流（见文件末尾的两个 [target] 节）：
-# - 非 Linux：native-tls → Windows 落 SChannel（保持「TLS 走系统实现」的设计）；
-# - Linux（含 musl 交叉编译，见 9.3）：rustls —— native-tls 在 Linux 落到
-#   openssl-sys，musl 环境没有 OpenSSL 可链，交叉编译直接失败。
+# - 非 Linux / Android：native-tls → Windows 落 SChannel、macOS 落系统
+#   Security framework（保持「TLS 走系统实现」的设计）；
+# - Linux 与 Android（含 musl / NDK 交叉编译，见 9.3）：rustls —— native-tls 在
+#   Linux/Android 落到 openssl-sys，前者 musl 没 OpenSSL 可链、后者要额外编
+#   Android OpenSSL，交叉编译直接失败。
 # 基础依赖只放双方共有的 stream，TLS 特性放 target 节，避免特性并集把两边都拉进来。
 reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 tokio-tungstenite = "0.29"
@@ -125,10 +127,10 @@ librqbit = { version = "8.1.1", default-features = false, features = ["rust-tls"
 rqrr = "0.9"
 
 # TLS 平台分流（注释见上方 reqwest）。必须放在 [dependencies] 全部键之后。
-[target.'cfg(not(target_os = "linux"))'.dependencies]
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["stream", "native-tls"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
 
 # 发布体积裁剪（见设计文档 9.1）
@@ -167,10 +169,11 @@ libc = "0.2"
 # 系统分配器（Windows 的 LFH、glibc 的 ptmalloc）在跨线程 free 和碎片上都要付代价；
 # mimalloc 针对这种场景做的分段 + 线程本地缓存，实测能把缩略图批量生成的尾延迟压下来。
 #
-# **musl 目标刻意排除**：musl 默认静态链接，mimalloc 依赖 pthread TLS，
-# 交叉编译到 aarch64-unknown-linux-musl 时 TLS 模型对不上，会在运行时崩。
-# 静态链接的场景本来就少一次堆竞争，用系统分配器没有明显损失。
-[target.'cfg(not(target_env = "musl"))'.dependencies]
+# **musl 与 Android 目标刻意排除**：musl 默认静态链接，mimalloc 依赖 pthread TLS，
+# 交叉编译到 aarch64-unknown-linux-musl 时 TLS 模型对不上，会在运行时崩；
+# Android（NDK）走 Bionic 自带分配器，增量产物不为 C 分配器多一条 NDK 构建链。
+# 静态链接/移动端场景本来就少一次堆竞争，用系统分配器没有明显损失。
+[target.'cfg(all(not(target_env = "musl"), not(target_os = "android")))'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 
 # SHA-1 实现替换（见 vendor/librqbit-sha1-wrapper）。

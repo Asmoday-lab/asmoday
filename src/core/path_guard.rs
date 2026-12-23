@@ -678,7 +678,7 @@ fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -760,20 +760,20 @@ fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 ///    实测 sdcardfs 上 `link` 返回 `EPERM`），退回「存在性预检 + 普通
 ///    `rename`」——与 FileBrowser 的改名策略一致（先查目标再 `os.Rename`）。
 ///    单管理员场景下预检与改名之间的极小竞态窗口可接受（设计文档「已知限制」）。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn hard_link_or_rename(from: &Path, to: &Path) -> std::io::Result<()> {
     hard_link_or_rename_with(from, to, fs_hard_link)
 }
 
 /// 普通硬链接的一层函数指针包装：直接把 `std::fs::hard_link` 当高阶函数
 /// 传入泛型会触发 `FnOnce is not general enough` 编译错误。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn fs_hard_link(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::hard_link(from, to)
 }
 
 /// 可注入 `link` 实现的核心逻辑，便于单测模拟「文件系统拒绝硬链接」。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn hard_link_or_rename_with(
     from: &Path,
     to: &Path,
@@ -793,7 +793,7 @@ fn hard_link_or_rename_with(
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn platform_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     // macOS / 其它：RENAME_EXCL 未逐个平台声明，先做存在性检查再改名。
     // 单管理员场景下这个竞态窗口可以接受（已写入文档「已知限制」）。

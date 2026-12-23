@@ -48,10 +48,14 @@ Grab the archive for your platform from [Releases](https://github.com/Asmoday-la
 | Windows x64 | `asmoday-x86_64-pc-windows-msvc.zip` |
 | Linux x64 | `asmoday-x86_64-unknown-linux-musl.tar.gz` |
 | Linux arm64 | `asmoday-aarch64-unknown-linux-musl.tar.gz` |
+| Android arm64 (Termux) | `asmoday-aarch64-linux-android.tar.gz` |
+
+The Android build links against Bionic and resolves DNS through the system
+`netd`; it requires Android 7.0+ (the same floor as Termux).
 
 No need to wait for a release to try the latest changes: the
 [preview build](https://github.com/Asmoday-lab/asmoday/releases/tag/preview) is
-rebuilt automatically on every push to `main` (same three platforms) and
+rebuilt automatically on every push to `main` (same four platforms) and
 published as a rolling prerelease — for trying things out and verifying fixes,
 not for long-term deployment.
 

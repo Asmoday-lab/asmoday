@@ -110,7 +110,7 @@ pub(crate) fn lexical_absolute(path: &Path) -> Option<PathBuf> {
 // Linux / Android
 // ==========================================
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 struct MountEntry {
     point: PathBuf,
     fstype: String,
@@ -122,7 +122,7 @@ struct MountEntry {
 /// `36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext4 /dev/root rw`
 ///
 /// 挂载点里的空格等字符被转义成 `\040` 这类八进制，必须还原后才能做前缀匹配。
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -144,7 +144,7 @@ fn parse_mountinfo(text: &str) -> Vec<MountEntry> {
     out
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn unescape_mount_field(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -165,7 +165,7 @@ fn unescape_mount_field(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn mount_table() -> std::sync::Arc<Vec<MountEntry>> {
     use std::sync::{Arc, LazyLock, Mutex};
     use std::time::{Duration, Instant};
@@ -193,7 +193,7 @@ fn mount_table() -> std::sync::Arc<Vec<MountEntry>> {
     table
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn probe(path: &Path) -> Option<bool> {
     let abs = lexical_absolute(path)?;
     let table = mount_table();
@@ -293,7 +293,7 @@ fn probe(path: &Path) -> Option<bool> {
 // 其它平台
 // ==========================================
 
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))]
 fn probe(_path: &Path) -> Option<bool> {
     None
 }
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(folded, PathBuf::from(r"C:\Windows"));
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn mountinfo_parsing_handles_escapes_and_nesting() {
         let text = concat!(

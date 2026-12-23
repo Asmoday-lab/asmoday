@@ -74,7 +74,7 @@ runs:
           sleep 15
         done
 
-        # 成功 run 还要确认三平台 artifacts 都在且未过期（默认保留 3 天），
+        # 成功 run 还要确认四平台 artifacts 都在且未过期（默认保留 3 天），
         # 否则下载阶段会失败，不如直接回退重新构建
         if [[ -n "$run_id" ]]; then
           arts=$(curl -fsSL --max-time 20 \
@@ -88,6 +88,7 @@ runs:
             "x86_64-pc-windows-msvc",
             "x86_64-unknown-linux-musl",
             "aarch64-unknown-linux-musl",
+            "aarch64-linux-android",
         }
         try:
             arts = json.load(sys.stdin).get("artifacts", [])

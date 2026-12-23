@@ -48,9 +48,12 @@ Asmoday 是一个轻量的自托管面板，把**文件管理**、**Web 终端**
 | Windows x64 | `asmoday-x86_64-pc-windows-msvc.zip` |
 | Linux x64 | `asmoday-x86_64-unknown-linux-musl.tar.gz` |
 | Linux arm64 | `asmoday-aarch64-unknown-linux-musl.tar.gz` |
+| Android arm64（Termux） | `asmoday-aarch64-linux-android.tar.gz` |
+
+Android 包链接 Bionic、DNS 走系统 netd，要求 Android 7.0+（与 Termux 最低版本一致）。
 
 想尝鲜不必等发版：[预览版](https://github.com/Asmoday-lab/asmoday/releases/tag/preview)
-随 `main` 每次推送自动构建（同为三平台），是滚动覆盖的预发布，仅供尝鲜与验证修复。
+随 `main` 每次推送自动构建（同为四平台），是滚动覆盖的预发布，仅供尝鲜与验证修复。
 
 ```bash
 # Linux / macOS

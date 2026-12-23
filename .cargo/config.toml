@@ -1,0 +1,6 @@
+# Android（Termux）增量产物：用 NDK 的 clang 作为链接器。
+# NDK toolchain 的 bin 目录由 CI 加进 PATH（见 .github/workflows/build-binaries.yml），
+# API level 24 对齐 Termux 支持的最低 Android 7.0。
+# 只链接 Android 系统库（Bionic），C 依赖全部静态编入，因此不需要 rpath。
+[target.aarch64-linux-android]
+linker = "aarch64-linux-android24-clang"

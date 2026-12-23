@@ -321,7 +321,7 @@ pub struct TrackerFetcher {
 
 impl TrackerFetcher {
     pub fn new() -> Result<Self, String> {
-        let client = super::dns::configure(reqwest::Client::builder())
+        let client = reqwest::Client::builder()
             .user_agent("Asmoday tracker-list/1")
             .redirect(reqwest::redirect::Policy::none())
             .timeout(REQUEST_TIMEOUT)

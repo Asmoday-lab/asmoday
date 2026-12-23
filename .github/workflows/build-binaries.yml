@@ -1,8 +1,11 @@
 name: build-binaries
 
-# 可复用的二进制构建流水线：前端产物一次构建，三平台（win-msvc / x86_64-musl /
-# aarch64-musl）交叉编译后打包上传 artifact。release 与 preview 两条流水线共用，
-# 构建逻辑只维护这一份。
+# 可复用的二进制构建流水线：前端产物一次构建，四平台（win-msvc / x86_64-musl /
+# aarch64-musl / aarch64-android）交叉编译后打包上传 artifact。release 与 preview
+# 两条流水线共用，构建逻辑只维护这一份。
+#
+# aarch64-android 是给 Termux 的增量产物：链接 Bionic，DNS 走 Android netd；
+# 原有三个目标保持不变（Docker arm64 与通用 Linux arm64 仍用 aarch64-musl）。
 #
 # 不再构建 macOS：macos-13 的队列常年缺货，两个 mac job 一卡住，整个矩阵就一直
 # 停在 in_progress，后面 needs: build 的发布 job 永远等不到 —— 表现是
@@ -25,7 +28,7 @@ env:
 
 jobs:
   # ==========================================
-  # Job 1: 独立构建前端产物（只跑一次，三个目标共用）
+  # Job 1: 独立构建前端产物（只跑一次，四个目标共用）
   # ==========================================
   prepare-frontend:
     runs-on: ubuntu-24.04
@@ -81,6 +84,10 @@ jobs:
             target: x86_64-unknown-linux-musl
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+          # Termux(Android) 专用：链接 Bionic，DNS 走系统 netd，
+          # 与 musl 的差异见 .cargo/config.toml 与 Cargo.toml 的 target 节
+          - os: ubuntu-24.04
+            target: aarch64-linux-android
 
     steps:
       - uses: actions/checkout@v6
@@ -100,12 +107,12 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # 每个 target 一份缓存：musl 与 msvc 的编译产物不能混着用
+          # 每个 target 一份缓存：不同目标的编译产物不能混着用
           key: ${{ matrix.target }}
 
-      # Linux 环境统一使用 Zig 交叉编译
+      # Linux musl 目标使用 Zig 交叉编译；Android 目标走 NDK clang（下面单独一步）
       - name: Install Zig & cargo-zigbuild
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.target != 'aarch64-linux-android'
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-zigbuild
@@ -113,7 +120,7 @@ jobs:
       # mlugg/setup-zig@v1 仍是 node20 action，会触发 GitHub 的
       # "Node.js 20 is deprecated" 警告；上游已停更，改用官方 tarball 直装。
       - name: Install Zig
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.target != 'aarch64-linux-android'
         shell: bash
         run: |
           set -euo pipefail
@@ -131,9 +138,35 @@ jobs:
           "$ZIG_BIN/zig" version
 
       # --locked：Cargo.lock 必须能锁住整棵依赖树，发版当天不能被上游悄悄升版本
-      - name: Build binary (Linux)
-        if: runner.os == 'Linux'
+      - name: Build binary (Linux musl)
+        if: runner.os == 'Linux' && matrix.target != 'aarch64-linux-android'
         run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+
+      # Android/Termux：runner 预装 Android SDK/NDK，clang 包装器名带 API level
+      # （24 = Android 7.0，与 Termux 最低支持一致）。rusqlite(bundled SQLite)、
+      # ring 汇编等 C 依赖靠 CC/AR 交给 NDK 工具链；TLS 走 rustls（见 Cargo.toml），
+      # 不需要 OpenSSL，因此产物只依赖 Android 系统库。
+      - name: Build binary (Android)
+        if: matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            NDK="$(ls -d "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/ndk/* 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "Android NDK not found (ANDROID_NDK_LATEST_HOME / ANDROID_HOME/ndk)" >&2
+            exit 1
+          fi
+          echo "NDK: $NDK"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export PATH="$TOOLCHAIN:$PATH"
+          export CC_aarch64_linux_android="aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="llvm-ar"
+          export RANLIB_aarch64_linux_android="llvm-ranlib"
+          "$TOOLCHAIN/aarch64-linux-android24-clang" --version | head -n 1
+          cargo build --release --locked --target aarch64-linux-android
 
       - name: Build binary (Windows)
         if: runner.os == 'Windows'
