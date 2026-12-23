@@ -293,7 +293,12 @@ fn probe(path: &Path) -> Option<bool> {
 // 其它平台
 // ==========================================
 
-#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))]
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "macos",
+    windows
+)))]
 fn probe(_path: &Path) -> Option<bool> {
     None
 }
