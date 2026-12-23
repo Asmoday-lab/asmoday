@@ -417,12 +417,13 @@ pub const RPC_SECRET_SETTING: &str = "download_rpc_secret";
 /// 实例设置里「允许的保存目录」的键名（JSON 数组，v4.9.37）。
 pub const ROOTS_SETTING: &str = "download_roots";
 
-/// 实例设置里 BT Tracker 列表的键名（JSON 字符串数组，v4.9.39）。
+/// 实例设置里 BT **手动** Tracker 列表的键名（JSON 字符串数组，v4.9.39）。
 ///
-/// 语义对齐 aria2 的 `bt-tracker`：**追加**到每个新任务的 announce 列表里，
-/// 不替换种子自带的那份。运行中的任务不会被追溯修改 —— librqbit 8.1.1 只在
-/// `add_torrent` 时构造 tracker 轮询流，没有运行时增删接口（aria2 的全局选项
-/// 同样是给「之后添加的种子」用的）。
+/// 订阅源开关与缓存另存 `download_tracker_sync`（见 `core::tracker_sync`），
+/// 两者去重合并后的生效列表才追加到每个新任务的 announce 列表里。语义对齐
+/// aria2 的 `bt-tracker`：不替换种子自带的那份；运行中的任务不会被追溯修改 ——
+/// librqbit 8.1.1 只在 `add_torrent` 时构造 tracker 轮询流，没有运行时增删接口
+/// （aria2 的全局选项同样是给「之后添加的种子」用的）。
 pub const TRACKERS_SETTING: &str = "download_trackers";
 
 /// Tracker 列表的上限：防止一次粘贴几万行把 UI 和种子添加拖死。
@@ -646,7 +647,10 @@ pub fn resolve_roots(
     (roots, warnings)
 }
 
-/// 没有配置时给一个可用默认：第一个在线、可写的挂载点下的 `downloads`。
+/// 没有配置时给一个动态默认：第一个在线、可写的挂载点下的 `downloads`。
+///
+/// 只作为运行时默认（库里没值时的解析结果），不写库；每次启动按当前挂载点
+/// 重新计算。用户只有真正点了「保存目录」才会把它落库。
 pub fn default_root_spec(mounts: &crate::core::path_guard::MountSet) -> Option<RootSpec> {
     mounts
         .mounts
@@ -740,8 +744,9 @@ pub struct DownloadManager {
     /// 允许落盘的根白名单（挂载点子路径，v4.9.37）。运行中可整体替换：
     /// 页面保存目录后写库 + 换内存，下一个任务即生效，不需要重启。
     roots: Arc<RwLock<Vec<DownloadRoot>>>,
-    /// BT Tracker 列表（v4.9.39）。语义同 aria2 的 `bt-tracker`：追加到
-    /// 每个**新**任务的 announce 列表；运行中可整体替换，下一个任务即生效。
+    /// BT Tracker 生效列表（手动 + 已启用订阅源缓存合并；见 `core::tracker_sync`）。
+    /// 语义同 aria2 的 `bt-tracker`：追加到每个**新**任务的 announce 列表；
+    /// 运行中可整体替换，下一个任务即生效。
     trackers: Arc<RwLock<Vec<String>>>,
     /// 每任务最大连接数
     pub segments: usize,
@@ -950,7 +955,9 @@ impl DownloadManager {
         if raw.components().any(|c| matches!(c, Component::ParentDir)) {
             return Err(RpcError::new(2, "dir must not contain '..' path segments"));
         }
-        let canon = std::fs::canonicalize(&raw).unwrap_or_else(|_| normalize(&raw));
+        // 懒创建后目录常常还不存在：按最近的已存在祖先 canonicalize 再拼回剩余段，
+        // 中间某级是软链接时也能拿到真实位置，避免 create_dir_all 建到根外。
+        let canon = canonical_or_nearest(&raw);
         for root in &roots {
             let root_canon =
                 std::fs::canonicalize(&root.path).unwrap_or_else(|_| normalize(&root.path));
@@ -1004,6 +1011,11 @@ impl DownloadManager {
             return Err(RpcError::new(2, "uris must contain an http(s) URL"));
         }
         let dir = self.resolve_dir(dir.as_deref())?;
+        // aria2 会替用户建目录；启动时不再批量预建，改为任务要落盘前按需创建
+        // （目录可能被用户在文件管理里删掉，下一次任务自动补回来）
+        std::fs::create_dir_all(&dir).map_err(|err| {
+            RpcError::new(2, format!("cannot create dir {}: {err}", dir.display()))
+        })?;
 
         // `out` 是用户显式指定的名字：aria2 里它优先于 URL 与 Content-Disposition，
         // 且只有它被写进 `getOption` 的回显。自动推导的名字只放 out_name。
@@ -1125,7 +1137,8 @@ impl DownloadManager {
             .clone()
             .ok_or_else(|| RpcError::new(2, "bittorrent is disabled on this server"))?;
         let dir = self.resolve_dir(dir.as_deref())?;
-        // aria2 会替用户建目录；librqbit 的 output_folder 要求已存在
+        // aria2 会替用户建目录；librqbit 的 output_folder 要求已存在。
+        // 与 HTTP 任务一样按需创建（启动时不再预建保存根）
         std::fs::create_dir_all(&dir).map_err(|err| {
             RpcError::new(2, format!("cannot create dir {}: {err}", dir.display()))
         })?;
@@ -2753,6 +2766,32 @@ fn normalize(path: &Path) -> PathBuf {
     PathBuf::from(crate::core::fs::normalize_display(path))
 }
 
+/// 规范化目标目录：存在的路径直接 canonicalize；不存在的路径沿父级找到最近的
+/// 已存在祖先做 canonicalize，再接回尚未创建的剩余段。
+///
+/// 不能对不存在的路径只做字面 `normalize`：`<root>/link/new` 里 `link` 若是指向
+/// 根外的软链接，字符串前缀比对会放行，随后的 `create_dir_all` 就把目录建出去了。
+fn canonical_or_nearest(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut cursor = path;
+    loop {
+        let (Some(parent), Some(name)) = (cursor.parent(), cursor.file_name()) else {
+            return normalize(path);
+        };
+        suffix.push(name.to_os_string());
+        cursor = parent;
+        if let Ok(mut base) = std::fs::canonicalize(cursor) {
+            for part in suffix.iter().rev() {
+                base.push(part.as_os_str());
+            }
+            return normalize(&base);
+        }
+    }
+}
+
 /// 展示用的路径文本：剥掉 Windows canonicalize 的 `\\?\` / `\\?\UNC\` 前缀
 /// （verbatim 路径禁用 `/`，混着用会让客户端 open 失败），保留大小写。
 fn display_path(path: &Path) -> String {
@@ -3531,6 +3570,48 @@ mod tests {
         let resolved = manager.resolve_dir(None).unwrap();
         assert!(path_contains(&base, &resolved));
         let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    /// 懒创建后目标子目录可能尚不存在：按最近已存在祖先解析后仍须落在根内；
+    /// 中间某级是指向根外的软链接时，即使叶子还不存在也必须拒绝。
+    #[tokio::test]
+    async fn resolve_dir_allows_missing_subdir_but_rejects_symlink_escape() {
+        let tag = new_gid();
+        let base = std::env::temp_dir().join(format!("asmoday-dl-lazy-{tag}"));
+        std::fs::create_dir_all(&base).unwrap();
+        let manager = DownloadManager::new(
+            reqwest::Client::new(),
+            "secret1".into(),
+            vec![test_root(&base)],
+            2,
+            1,
+            true,
+            None,
+        );
+        let missing = base.join("new");
+        assert!(
+            manager.resolve_dir(Some(missing.to_str().unwrap())).is_ok(),
+            "a not-yet-created subdirectory inside a root must resolve"
+        );
+        let up = missing.join("..");
+        assert!(
+            manager.resolve_dir(Some(up.to_str().unwrap())).is_err(),
+            ".. must still be rejected"
+        );
+        #[cfg(unix)]
+        {
+            let outside = std::env::temp_dir().join(format!("asmoday-dl-lazy-out-{tag}"));
+            std::fs::create_dir_all(&outside).unwrap();
+            let link = base.join("link");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            let escape = link.join("new");
+            assert!(
+                manager.resolve_dir(Some(escape.to_str().unwrap())).is_err(),
+                "symlinked subdirectory escaping the root must be rejected"
+            );
+            let _ = std::fs::remove_dir_all(&outside);
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// 「删除任务并连带删文件」只清白名单内的普通文件（v4.9.66）：

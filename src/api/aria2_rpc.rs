@@ -550,20 +550,15 @@ async fn run_method(state: &AppState, method: &str, args: &[Value]) -> Result<Va
             // 但逐条 WARN —— 假装成功比报错更难排查。
             let options = args.first().cloned().unwrap_or(Value::Null);
             if let Some(list) = option_str(&options, "bt-tracker") {
-                let update = crate::core::download::normalize_trackers(&[list]);
-                let encoded = serde_json::to_string(&update.trackers)
-                    .map_err(|e| RpcError::new(1, format!("encode trackers failed: {e}")))?;
-                state
-                    .auth
-                    .put_setting(crate::core::download::TRACKERS_SETTING, &encoded)
+                let update = crate::api::downloads::save_manual_trackers(state, &[list])
                     .map_err(|e| RpcError::new(1, format!("persist trackers failed: {e}")))?;
-                state.downloads.replace_trackers(update.trackers.clone());
                 for rejected in &update.rejected {
                     crate::log_warn!("bt-tracker: dropped {rejected}");
                 }
                 crate::log_info!(
-                    "bt-tracker updated over RPC ({} entries, applies to new torrents)",
-                    update.trackers.len()
+                    "bt-tracker updated over RPC ({} manual entries, {} effective, applies to new torrents)",
+                    update.trackers.len(),
+                    state.downloads.trackers().len()
                 );
             }
             if let Some(map) = options.as_object() {

@@ -25,6 +25,8 @@ import {
   type EngineRoot,
   type GlobalStat,
   type Snapshot,
+  type TrackerPayload,
+  type TrackerSourceState,
 } from '../api/downloads'
 import { filesApi, type MountPoint } from '../api/files'
 import type { DirChoice, DirRoot } from '../lib/dir-picker'
@@ -139,26 +141,51 @@ const newRootMount = ref('')
 const rootPickerOpen = ref(false)
 const addDirPickerOpen = ref(false)
 
-/** Tracker 编辑态：一行一个，保存时交给后端归一化（v4.9.39） */
+/** Tracker 编辑态：手动列表，一行一个，保存时交给后端归一化（v4.9.39） */
 const trackerText = ref('')
 const trackersBusy = ref(false)
 const trackerWarnings = ref<string[]>([])
+/** 订阅配置保存 / 立即更新各自的忙碌态（互斥，避免边改配置边抓取） */
+const trackerSyncBusy = ref(false)
+const trackerUpdating = ref(false)
+
+/** 自动更新间隔档位（小时）；后端允许 1~720 */
+const TRACKER_INTERVALS = [6, 12, 24, 72, 168]
+
+/** 订阅状态来自 engine.tracker_sync（后端是权威），这里只做展示 */
+const trackerSync = computed(() => engine.value?.tracker_sync ?? null)
+const syncLocked = computed(
+  () => !engine.value?.bt || trackerSyncBusy.value || trackerUpdating.value,
+)
+const trackerHasEnabledSource = computed(
+  () => trackerSync.value?.sources.some((source) => source.enabled) ?? false,
+)
 
 /**
- * 「填入常用列表」的底稿：公开 tracker（ngosang/trackerslist 常青项）。
- * 只是起点，不是默认值——不替用户静默 announce 到第三方。
+ * 「填入常用列表」的离线底稿：2026-12 的 ngosang `trackers_best` 20 条。
+ * 只是起手用、不是默认值——不替用户静默 announce 到第三方；联网更新走下方订阅源。
  */
 const COMMON_TRACKERS = [
+  'udp://open.stealth.si:80/announce',
   'udp://tracker.opentrackr.org:1337/announce',
-  'udp://open.tracker.cl:1337/announce',
-  'udp://open.demonii.com:1337/announce',
   'udp://tracker.torrent.eu.org:451/announce',
+  'udp://open.demonii.com:1337/announce',
+  'udp://open.tracker.cl:1337/announce',
   'udp://exodus.desync.com:6969/announce',
-  'udp://tracker.openbittorrent.com:6969/announce',
-  'udp://explodie.org:6969/announce',
-  'http://tracker.openbittorrent.com:80/announce',
-  'https://tracker.tamersunion.org:443/announce',
+  'udp://tracker.qu.ax:6969/announce',
+  'udp://tracker-udp.gbitt.info:80/announce',
+  'udp://tracker.theoks.net:6969/announce',
+  'udp://tracker.corpscorp.online:80/announce',
+  'udp://tracker.startwork.cv:1337/announce',
+  'udp://tracker.bittor.pw:1337/announce',
+  'udp://tracker2.dler.org:80/announce',
   'udp://tracker.dler.org:6969/announce',
+  'http://tracker.dler.com:6969/announce',
+  'udp://explodie.org:6969/announce',
+  'udp://tracker.t-rb.org:6969/announce',
+  'udp://tracker.ixuexi.click:6969/announce',
+  'udp://tracker.edkj.club:6969/announce',
+  'https://tracker.aburaya.live:443/announce',
 ]
 
 /** 悬挂中的「要不要放弃改动」询问：一次只开一个（先声明，下面的滚动锁要用） */
@@ -535,7 +562,7 @@ async function openSettings() {
       mount_id: root.mount_id,
       rel: root.rel,
     }))
-    const savedTrackers = [...(engine.value?.trackers ?? [])]
+    const savedTrackers = [...(engine.value?.tracker_manual ?? [])]
     rootDrafts.value = savedRoots.map((root) => ({ ...root }))
     rootsBaseline.value = savedRoots
     trackerText.value = savedTrackers.join('\n')
@@ -685,16 +712,117 @@ async function saveTrackers() {
     const result = await downloadsApi.setTrackers(
       trackerText.value.split('\n').map((line) => line.trim()).filter(Boolean),
     )
-    trackerText.value = result.trackers.join('\n')
-    trackersBaseline.value = [...result.trackers]
+    trackerText.value = result.tracker_manual.join('\n')
+    trackersBaseline.value = [...result.tracker_manual]
     trackerWarnings.value = result.rejected
-    if (engine.value) engine.value.trackers = result.trackers
+    applyTrackerPayload(result)
     showToast(t('downloads.trackers.saved'))
   } catch (err) {
     settingsError.value = err instanceof Error ? err.message : t('downloads.actionFailed')
   } finally {
     trackersBusy.value = false
   }
+}
+
+/** 把保存/更新接口返回的 Tracker 状态写回引擎视图（不重新拉整份 engine） */
+function applyTrackerPayload(result: TrackerPayload) {
+  if (!engine.value) return
+  engine.value.trackers = result.trackers
+  engine.value.tracker_manual = result.tracker_manual
+  engine.value.tracker_sync = result.tracker_sync
+}
+
+/**
+ * 保存订阅源开关 / 自动更新 / 间隔：只改配置（有缓存立刻参与合并），不联网。
+ * 勾选或开关是浏览器先改的，失败时重新拉 engine 把界面拨回后端状态。
+ */
+async function saveTrackerSync(next: {
+  enabled: string[]
+  auto_update: boolean
+  interval_hours: number
+}) {
+  if (syncLocked.value) return
+  trackerSyncBusy.value = true
+  settingsError.value = ''
+  let kickUpdate = false
+  try {
+    const result = await downloadsApi.setTrackerSync(next)
+    applyTrackerPayload(result)
+    showToast(t('downloads.trackers.syncSaved'))
+    // 自动更新开启且还有从没抓成功过的启用源：后台任务虽会补，但顺手立刻抓一次，
+    // 让页面马上有反馈（也避免最多等 60 秒的状态空窗）
+    kickUpdate =
+      result.tracker_sync.auto_update &&
+      result.tracker_sync.sources.some((item) => item.enabled && item.fetched_at === null)
+  } catch (err) {
+    settingsError.value = err instanceof Error ? err.message : t('downloads.actionFailed')
+    await loadEngine()
+  } finally {
+    trackerSyncBusy.value = false
+  }
+  if (kickUpdate) void updateTrackersNow()
+}
+
+function toggleTrackerSource(source: TrackerSourceState, checked: boolean) {
+  const current = trackerSync.value
+  if (!current) return
+  const enabled = current.sources
+    .filter((item) => (item.id === source.id ? checked : item.enabled))
+    .map((item) => item.id)
+  void saveTrackerSync({
+    enabled,
+    auto_update: current.auto_update,
+    interval_hours: current.interval_hours,
+  })
+}
+
+function setTrackerAutoUpdate(checked: boolean) {
+  const current = trackerSync.value
+  if (!current) return
+  void saveTrackerSync({
+    enabled: current.sources.filter((item) => item.enabled).map((item) => item.id),
+    auto_update: checked,
+    interval_hours: current.interval_hours,
+  })
+}
+
+function setTrackerInterval(hours: number) {
+  const current = trackerSync.value
+  if (!current) return
+  void saveTrackerSync({
+    enabled: current.sources.filter((item) => item.enabled).map((item) => item.id),
+    auto_update: current.auto_update,
+    interval_hours: hours,
+  })
+}
+
+/** 立即抓取所有已启用源并合并进生效列表；失败的源保留上次成功缓存 */
+async function updateTrackersNow() {
+  if (syncLocked.value) return
+  trackerUpdating.value = true
+  settingsError.value = ''
+  try {
+    const result = await downloadsApi.updateTrackers()
+    applyTrackerPayload(result)
+    if (result.failed.length > 0) {
+      settingsError.value = t('downloads.trackers.partialFailed', {
+        count: result.failed.length,
+      })
+    }
+    showToast(t('downloads.trackers.updated'))
+  } catch (err) {
+    settingsError.value = err instanceof Error ? err.message : t('downloads.actionFailed')
+    // 失败也会记下各源错误与 last_check，刷新后才能看到每条源的状态
+    await loadEngine()
+  } finally {
+    trackerUpdating.value = false
+  }
+}
+
+/** 缓存时间（Unix 秒）按浏览器本地时间展示；非法值原样兜底 */
+function formatSince(unixSeconds: number): string {
+  const date = new Date(unixSeconds * 1000)
+  return Number.isNaN(date.getTime()) ? String(unixSeconds) : date.toLocaleString()
 }
 
 function fillCommonTrackers() {
@@ -1391,6 +1519,100 @@ onUnmounted(() => {
           <p v-for="warning in trackerWarnings" :key="warning" class="mt-1 text-[11px] fg-warn">
             {{ t('downloads.trackers.rejected', { entry: warning }) }}
           </p>
+
+          <!-- 订阅源：默认全关，不联网；勾选后手动更新或按间隔自动更新 -->
+          <div class="mt-3 border-t border-line pt-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-[12px] font-medium text-ink">
+                {{ t('downloads.trackers.sourcesTitle') }}
+              </p>
+              <span class="text-[11px] text-muted">
+                {{
+                  t('downloads.trackers.effectiveSummary', {
+                    effective: trackerSync?.effective_count ?? 0,
+                    manual: trackerSync?.manual_count ?? 0,
+                  })
+                }}
+              </span>
+            </div>
+
+            <div class="mt-2 space-y-2">
+              <label
+                v-for="source in trackerSync?.sources ?? []"
+                :key="source.id"
+                class="flex items-start gap-2 rounded-lg border border-line bg-elevated px-2.5 py-2"
+                :class="syncLocked ? 'opacity-60' : ''"
+              >
+                <input
+                  type="checkbox"
+                  class="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                  :checked="source.enabled"
+                  :disabled="syncLocked"
+                  :data-testid="`tracker-source-${source.id}`"
+                  @change="toggleTrackerSource(source, ($event.target as HTMLInputElement).checked)"
+                />
+                <span class="min-w-0 flex-1">
+                  <span class="block text-[12px] leading-tight text-ink">{{ source.name }}</span>
+                  <span class="mt-0.5 block text-[11px] leading-relaxed text-muted">
+                    {{
+                      source.fetched_at
+                        ? t('downloads.trackers.sourceStatus', {
+                            count: source.count,
+                            time: formatSince(source.fetched_at),
+                          })
+                        : t('downloads.trackers.sourceNever')
+                    }}
+                  </span>
+                  <span
+                    v-if="source.error"
+                    class="mt-0.5 block break-words text-[11px] leading-relaxed fg-warn"
+                  >
+                    {{ t('downloads.trackers.sourceError', { message: source.error }) }}
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <label class="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                <input
+                  type="checkbox"
+                  class="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
+                  :checked="trackerSync?.auto_update ?? false"
+                  :disabled="syncLocked"
+                  data-testid="tracker-auto-update"
+                  @change="setTrackerAutoUpdate(($event.target as HTMLInputElement).checked)"
+                />
+                <span>{{ t('downloads.trackers.autoUpdate') }}</span>
+              </label>
+              <select
+                class="rounded-md border border-line bg-elevated px-2 py-1 text-[11px] text-ink outline-none focus:border-accent disabled:opacity-50"
+                :value="trackerSync?.interval_hours ?? 24"
+                :disabled="syncLocked"
+                data-testid="tracker-interval"
+                @change="setTrackerInterval(Number(($event.target as HTMLSelectElement).value))"
+              >
+                <option v-for="hours in TRACKER_INTERVALS" :key="hours" :value="hours">
+                  {{ t('downloads.trackers.intervalHours', { hours }) }}
+                </option>
+              </select>
+              <button
+                class="ml-auto rounded-lg border border-line px-2.5 py-1 text-[11px] text-ink transition-colors hover:border-accent/50 disabled:opacity-50"
+                :disabled="syncLocked || !trackerHasEnabledSource"
+                data-testid="tracker-update-now"
+                @click="updateTrackersNow"
+              >
+                {{
+                  trackerUpdating
+                    ? t('downloads.trackers.updating')
+                    : t('downloads.trackers.updateNow')
+                }}
+              </button>
+            </div>
+            <p class="mt-1.5 text-[11px] leading-relaxed text-muted">
+              {{ t('downloads.trackers.syncHint') }}
+            </p>
+          </div>
         </section>
 
         <!-- 右列：保存目录在前（常用），RPC 接入在后 -->

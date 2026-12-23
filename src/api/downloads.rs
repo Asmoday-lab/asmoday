@@ -119,6 +119,12 @@ pub async fn engine(State(state): State<AppState>, _admin: AdminUser) -> Respons
             })
         })
         .collect();
+    let tracker_manual: Vec<String> = state
+        .tracker_state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .manual
+        .clone();
     Json(json!({
         "enabled": manager.enabled(),
         "bt": manager.bt_enabled(),
@@ -128,6 +134,9 @@ pub async fn engine(State(state): State<AppState>, _admin: AdminUser) -> Respons
         "roots": roots,
         // 追加到新任务 announce 列表的 Tracker（aria2 bt-tracker 语义，v4.9.39）
         "trackers": manager.trackers(),
+        // 手动列表（文本框编辑的那份）与订阅源状态；生效列表见上面的 trackers
+        "tracker_manual": tracker_manual,
+        "tracker_sync": tracker_sync_json(&state),
         "rpc_path": "/jsonrpc",
         // 以下各项是启动时快照，改配置必须重启（页面据此打「重启生效」标记）。
         // `roots` 不在其中：它走 POST /api/downloads/roots 热替换（v4.9.37）。
@@ -151,7 +160,8 @@ pub struct RootsRequest {
 ///
 /// 只接受「挂载点 id + 相对子路径」：下载目录必须落在文件管理的挂载点内，
 /// 否则下完的文件在 asmoday 里看不见。写库 + 换内存，**立即生效**，不重启。
-/// 目录不存在时自动创建（`downloads` 这类子路径不必先手动建）。
+/// 目录不存在时自动创建（`downloads` 这类子路径不必先手动建）。启动时不再
+/// 预建默认下载目录：新建只在用户保存这里或任务实际落盘前按需进行。
 pub async fn set_roots(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -231,12 +241,88 @@ pub struct TrackersRequest {
     pub trackers: Vec<String>,
 }
 
-/// POST /api/downloads/trackers：改 BT Tracker 列表（v4.9.39）
+/// 把一组 Tracker 原文保存为手动列表：写库 + 更新内存状态 + 重算生效列表。
 ///
-/// 语义对齐 aria2 的 `bt-tracker`：**追加**到每个新任务的 announce 列表，
-/// 不替换种子自带的那些。保存后立即对之后添加的种子生效（不需要重启）；
-/// 已经在跑的任务不追溯——librqbit 在加种子时就把 tracker 轮询流建好了，
-/// 没有运行时增删接口。这一块不写 `config.toml`：数据库才是唯一真相。
+/// 页面「保存 Tracker」与 aria2 RPC 的 `bt-tracker` 共用这一条路径；订阅缓存
+/// 不在这里改，生效列表由 `merge_effective` 重新合并。
+pub(crate) fn save_manual_trackers(
+    state: &AppState,
+    raw: &[String],
+) -> Result<crate::core::download::TrackersUpdate, String> {
+    let update = crate::core::download::normalize_trackers(raw);
+    let encoded = serde_json::to_string(&update.trackers)
+        .map_err(|err| format!("encode trackers failed: {err}"))?;
+    state
+        .auth
+        .put_setting(crate::core::download::TRACKERS_SETTING, &encoded)?;
+    {
+        let mut guard = state
+            .tracker_state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.manual = update.trackers.clone();
+        let effective = crate::core::tracker_sync::merge_effective(&guard.manual, &guard.subs);
+        // 在持有状态写锁时替换生效列表：避免并发保存/更新按相反顺序落库，
+        // 把较新的列表覆盖成旧的（替换只拿管理器自己的锁，不会反向等状态锁）。
+        state.downloads.replace_trackers(effective);
+    }
+    Ok(update)
+}
+
+/// 引擎接口与订阅操作共用的状态视图（源列表、自动更新开关、计数）。
+fn tracker_sync_json(state: &AppState) -> Value {
+    let (sources, auto_update, interval_hours, last_check, manual_count) = {
+        let guard = state
+            .tracker_state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let subs = &guard.subs;
+        let sources: Vec<Value> = crate::core::tracker_sync::TRACKER_SOURCES
+            .iter()
+            .map(|preset| {
+                let cache = subs.caches.get(preset.id);
+                json!({
+                    "id": preset.id,
+                    "name": preset.name,
+                    "enabled": subs.is_enabled(preset.id),
+                    "count": cache.map(|item| item.entries.len()).unwrap_or(0),
+                    "fetched_at": cache.and_then(|item| item.fetched_at),
+                    "error": cache.and_then(|item| item.error.as_deref()),
+                })
+            })
+            .collect();
+        (
+            sources,
+            subs.auto_update,
+            subs.interval_hours,
+            subs.last_check,
+            guard.manual.len(),
+        )
+    };
+    json!({
+        "sources": sources,
+        "auto_update": auto_update,
+        "interval_hours": interval_hours,
+        "last_check": last_check,
+        "manual_count": manual_count,
+        "effective_count": state.downloads.trackers().len(),
+    })
+}
+
+/// 源 id → 展示名（错误提示里不直接露内部 id）。
+fn source_name(id: &str) -> &'static str {
+    crate::core::tracker_sync::TRACKER_SOURCES
+        .iter()
+        .find(|preset| preset.id == id)
+        .map(|preset| preset.name)
+        .unwrap_or("未知源")
+}
+
+/// POST /api/downloads/trackers：改手动 Tracker 列表（v4.9.39 起；之后与订阅合并）。
+///
+/// 手动列表与启用的订阅源缓存去重合并后成为生效列表，追加到每个**新**任务的
+/// announce 列表；运行中的任务不追溯——librqbit 在加种子时就把 tracker 轮询流
+/// 建好了，没有运行时增删接口（aria2 的 `bt-tracker` 也只作用于之后添加的种子）。
 pub async fn set_trackers(
     State(state): State<AppState>,
     _admin: AdminUser,
@@ -251,27 +337,293 @@ pub async fn set_trackers(
             "BitTorrent 未启用（config.toml 的 [download].enable_bt = false）",
         );
     }
-    let update = crate::core::download::normalize_trackers(&body.trackers);
-    let encoded = match serde_json::to_string(&update.trackers) {
-        Ok(encoded) => encoded,
-        Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    let update = match save_manual_trackers(&state, &body.trackers) {
+        Ok(update) => update,
+        Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, err),
     };
-    // 先落库再换内存：写失败就整体失败，避免「这次生效、重启回旧值」
-    if let Err(err) = state
-        .auth
-        .put_setting(crate::core::download::TRACKERS_SETTING, &encoded)
-    {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, err);
-    }
-    state.downloads.replace_trackers(update.trackers.clone());
+    let effective = state.downloads.trackers();
     crate::log_info!(
-        "download trackers updated ({} entries, applies to new torrents)",
-        update.trackers.len()
+        "download trackers updated ({} manual entries, {} effective, applies to new torrents)",
+        update.trackers.len(),
+        effective.len()
     );
     Json(json!({
         "status": "ok",
-        "trackers": update.trackers,
+        "trackers": effective,
+        "tracker_manual": update.trackers,
+        "tracker_sync": tracker_sync_json(&state),
         "rejected": update.rejected,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TrackerSyncRequest {
+    /// 勾选的源 id（只认内置源，未知 id 返回 400）
+    #[serde(default)]
+    pub enabled: Vec<String>,
+    #[serde(default)]
+    pub auto_update: bool,
+    /// 省略时保留原值；允许 1~720 小时
+    #[serde(default)]
+    pub interval_hours: Option<u32>,
+}
+
+/// POST /api/downloads/tracker-sync：保存 Tracker 订阅源开关、自动更新与间隔。
+///
+/// 只改配置并重算生效列表（有缓存就立刻参与合并），**不会触发联网**；
+/// 要抓取走 `/api/downloads/tracker-sync/update` 或后台自动更新任务。
+pub async fn set_tracker_sync(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Json(body): Json<TrackerSyncRequest>,
+) -> Response {
+    if !state.downloads.enabled() {
+        return disabled();
+    }
+    if !state.downloads.bt_enabled() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "BitTorrent 未启用（config.toml 的 [download].enable_bt = false）",
+        );
+    }
+    for id in &body.enabled {
+        if !crate::core::tracker_sync::TRACKER_SOURCES
+            .iter()
+            .any(|preset| preset.id == id)
+        {
+            return error(StatusCode::BAD_REQUEST, format!("未知的 Tracker 源：{id}"));
+        }
+    }
+    if let Some(hours) = body.interval_hours {
+        let range = crate::core::tracker_sync::MIN_INTERVAL_HOURS
+            ..=crate::core::tracker_sync::MAX_INTERVAL_HOURS;
+        if !range.contains(&hours) {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "自动更新间隔必须在 {}~{} 小时之间",
+                    crate::core::tracker_sync::MIN_INTERVAL_HOURS,
+                    crate::core::tracker_sync::MAX_INTERVAL_HOURS
+                ),
+            );
+        }
+    }
+    let _guard = state.tracker_sync_lock.lock().await;
+    let (mut next, manual, has_missing_cache) = {
+        let guard = state
+            .tracker_state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut next = guard.subs.clone();
+        let new_enabled: Vec<String> = crate::core::tracker_sync::TRACKER_SOURCES
+            .iter()
+            .filter(|preset| body.enabled.iter().any(|id| id == preset.id))
+            .map(|preset| preset.id.to_string())
+            .collect();
+        let mut has_missing_cache = false;
+        for id in &new_enabled {
+            let cache = next.caches.get(id);
+            let fetched = cache.and_then(|item| item.fetched_at);
+            if fetched.is_none() {
+                has_missing_cache = true;
+                break;
+            }
+        }
+        next.enabled = new_enabled;
+        next.auto_update = body.auto_update;
+        if let Some(hours) = body.interval_hours {
+            next.interval_hours = hours;
+        }
+        (next, guard.manual.clone(), has_missing_cache)
+    };
+    if has_missing_cache && next.auto_update {
+        // 已启用的源里还有从没成功过的：清掉到期时间，让自动更新下一轮就抓一次
+        next.last_check = None;
+    }
+    let next = next.sanitize();
+    let encoded = match next.to_json() {
+        Ok(encoded) => encoded,
+        Err(err) => return error(StatusCode::INTERNAL_SERVER_ERROR, err),
+    };
+    if let Err(err) = state
+        .auth
+        .put_setting(crate::core::tracker_sync::SYNC_SETTING, &encoded)
+    {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, err);
+    }
+    let enabled_count = next.enabled.len();
+    let auto_update = next.auto_update;
+    let interval_hours = next.interval_hours;
+    let effective = {
+        let mut guard = state
+            .tracker_state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.subs = next;
+        let effective = crate::core::tracker_sync::merge_effective(&guard.manual, &guard.subs);
+        state.downloads.replace_trackers(effective.clone());
+        effective
+    };
+    crate::log_info!(
+        "tracker sync settings updated ({} source(s) enabled, auto_update={}, interval={}h)",
+        enabled_count,
+        auto_update,
+        interval_hours
+    );
+    Json(json!({
+        "status": "ok",
+        "trackers": effective,
+        "tracker_manual": manual,
+        "tracker_sync": tracker_sync_json(&state),
+    }))
+    .into_response()
+}
+
+/// 立即更新时单个源的失败原因。
+#[derive(Debug, Clone)]
+pub struct TrackerSourceFailure {
+    pub id: String,
+    pub message: String,
+}
+
+/// 一次 Tracker 订阅更新（手动或自动）的结果；自动检查未到期时两条列表都为空。
+#[derive(Debug, Clone)]
+pub struct TrackerUpdateOutcome {
+    pub updated: Vec<String>,
+    pub failed: Vec<TrackerSourceFailure>,
+}
+
+/// 抓取所有已启用的 Tracker 源并写回缓存；`only_if_due` 供后台自动更新使用。
+///
+/// 串行执行（`tracker_sync_lock`）：同一时刻只跑一次抓取，避免手动「立即更新」
+/// 与后台任务撞车、互相覆盖写入。抓取结束后按最新手动列表重算生效列表；
+/// 单源失败保留上次成功缓存并记下错误，全部失败也不清空已有列表。
+pub(crate) async fn run_tracker_update(
+    state: &AppState,
+    only_if_due: bool,
+) -> Result<TrackerUpdateOutcome, String> {
+    let _guard = state.tracker_sync_lock.lock().await;
+    let current = state
+        .tracker_state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .subs
+        .clone();
+    let enabled = current.enabled_presets();
+    if enabled.is_empty() {
+        if only_if_due {
+            // 自动检查与用户在锁外刚取消勾选之间可能夹着一次变更：安静跳过
+            return Ok(TrackerUpdateOutcome {
+                updated: Vec::new(),
+                failed: Vec::new(),
+            });
+        }
+        return Err("请先勾选至少一个 Tracker 源".to_string());
+    }
+    let now = crate::core::tracker_sync::now_unix();
+    if only_if_due && (!current.auto_update || !current.is_due(now)) {
+        return Ok(TrackerUpdateOutcome {
+            updated: Vec::new(),
+            failed: Vec::new(),
+        });
+    }
+    let fetcher = crate::core::tracker_sync::TrackerFetcher::new()?;
+    let mut next = current;
+    let mut updated = Vec::new();
+    let mut failed = Vec::new();
+    for preset in enabled {
+        match fetcher.fetch(preset).await {
+            Ok(entries) => {
+                let cache = next.caches.entry(preset.id.to_string()).or_default();
+                cache.entries = entries;
+                cache.fetched_at = Some(now);
+                cache.error = None;
+                updated.push(preset.id.to_string());
+            }
+            Err(message) => {
+                let cache = next.caches.entry(preset.id.to_string()).or_default();
+                cache.error = Some(message.clone());
+                failed.push(TrackerSourceFailure {
+                    id: preset.id.to_string(),
+                    message,
+                });
+            }
+        }
+    }
+    next.last_check = Some(now);
+    let encoded = next.to_json()?;
+    state
+        .auth
+        .put_setting(crate::core::tracker_sync::SYNC_SETTING, &encoded)?;
+    let effective_len = {
+        let mut guard = state
+            .tracker_state
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.subs = next;
+        let effective = crate::core::tracker_sync::merge_effective(&guard.manual, &guard.subs);
+        let len = effective.len();
+        state.downloads.replace_trackers(effective);
+        len
+    };
+    for failure in &failed {
+        crate::log_warn!("tracker sync failed for {}: {}", failure.id, failure.message);
+    }
+    crate::log_info!(
+        "tracker sync finished: {} updated, {} failed, {} effective tracker(s)",
+        updated.len(),
+        failed.len(),
+        effective_len
+    );
+    Ok(TrackerUpdateOutcome { updated, failed })
+}
+
+/// POST /api/downloads/tracker-sync/update：立即抓取所有已启用的订阅源。
+pub async fn update_tracker_sync(State(state): State<AppState>, _admin: AdminUser) -> Response {
+    if !state.downloads.enabled() {
+        return disabled();
+    }
+    if !state.downloads.bt_enabled() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "BitTorrent 未启用（config.toml 的 [download].enable_bt = false）",
+        );
+    }
+    let outcome = match run_tracker_update(&state, false).await {
+        Ok(outcome) => outcome,
+        Err(err) => return error(StatusCode::BAD_REQUEST, err),
+    };
+    if outcome.updated.is_empty() && !outcome.failed.is_empty() {
+        let detail = outcome
+            .failed
+            .iter()
+            .map(|failure| format!("{}：{}", source_name(&failure.id), failure.message))
+            .collect::<Vec<_>>()
+            .join("；");
+        return error(
+            StatusCode::BAD_GATEWAY,
+            format!("Tracker 源更新失败：{detail}"),
+        );
+    }
+    let manual = state
+        .tracker_state
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .manual
+        .clone();
+    let failed: Vec<Value> = outcome
+        .failed
+        .iter()
+        .map(|failure| json!({ "id": failure.id, "message": failure.message }))
+        .collect();
+    Json(json!({
+        "status": "ok",
+        "updated": outcome.updated,
+        "failed": failed,
+        "trackers": state.downloads.trackers(),
+        "tracker_manual": manual,
+        "tracker_sync": tracker_sync_json(&state),
     }))
     .into_response()
 }

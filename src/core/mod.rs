@@ -28,6 +28,7 @@ pub mod terminal;
 pub mod text_codec;
 pub mod thumbnail;
 pub mod totp;
+pub mod tracker_sync;
 pub mod upload_settings;
 
 /// 单测临时目录：`target/<profile>/test-scratch/`（已建好，调用方自己往下拼名字）。

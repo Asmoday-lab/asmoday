@@ -77,6 +77,44 @@ export interface EngineRoot {
   online: boolean
 }
 
+/** Tracker 订阅源状态（内置源：默认不启用、不联网） */
+export interface TrackerSourceState {
+  id: string
+  name: string
+  enabled: boolean
+  /** 上次成功抓取的条数（无缓存为 0） */
+  count: number
+  /** 上次成功抓取的时间（Unix 秒）；null 表示从未成功 */
+  fetched_at: number | null
+  /** 最近一次更新失败原因；成功后清空 */
+  error: string | null
+}
+
+/** Tracker 订阅配置 + 各源缓存视图 */
+export interface TrackerSyncInfo {
+  sources: TrackerSourceState[]
+  auto_update: boolean
+  interval_hours: number
+  /** 最近一次更新尝试时间（Unix 秒） */
+  last_check: number | null
+  manual_count: number
+  effective_count: number
+}
+
+export interface TrackerPayload {
+  status: string
+  /** 生效列表：手动列表 + 已启用订阅源去重合并 */
+  trackers: string[]
+  /** 手动列表（文本框里保存的那份） */
+  tracker_manual: string[]
+  tracker_sync: TrackerSyncInfo
+}
+
+export interface TrackerUpdateResult extends TrackerPayload {
+  updated: string[]
+  failed: { id: string; message: string }[]
+}
+
 export interface EngineInfo {
   enabled: boolean
   bt: boolean
@@ -85,8 +123,11 @@ export interface EngineInfo {
   segments: number
   max_concurrent: number
   roots: EngineRoot[]
-  /** 追加到新任务 announce 列表的 Tracker（aria2 bt-tracker 语义，v4.9.39） */
+  /** 生效 Tracker 列表：追加到新任务 announce 列表（aria2 bt-tracker 语义） */
   trackers: string[]
+  /** 手动列表；订阅源结果与它合并后才成为 trackers */
+  tracker_manual: string[]
+  tracker_sync: TrackerSyncInfo
   rpc_path: string
   /** 仅管理端返回：给用户填 AriaNg */
   rpc_secret: string
@@ -119,18 +160,31 @@ export const downloadsApi = {
     }),
 
   /**
-   * 保存 BT Tracker 列表：写库 + 热替换，**对新任务立即生效**（v4.9.39）。
-   * `rejected` 是被丢弃的条目（scheme 不合法 / 超上限），逐条给用户看。
+   * 保存手动 BT Tracker 列表：写库 + 重算生效列表（手动 + 订阅合并），
+   * **对新任务立即生效**。`rejected` 是被丢弃的条目（scheme 不合法 / 超上限）。
    */
   setTrackers: (trackers: string[]) =>
-    request<{ status: string; trackers: string[]; rejected: string[] }>(
-      '/api/downloads/trackers',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trackers }),
-      },
-    ),
+    request<TrackerPayload & { rejected: string[] }>('/api/downloads/trackers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackers }),
+    }),
+
+  /** 保存订阅源开关 / 自动更新 / 间隔；只改配置，不触发联网 */
+  setTrackerSync: (payload: {
+    enabled: string[]
+    auto_update: boolean
+    interval_hours: number
+  }) =>
+    request<TrackerPayload>('/api/downloads/tracker-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  /** 立即抓取所有已启用的订阅源并合并进生效列表 */
+  updateTrackers: () =>
+    request<TrackerUpdateResult>('/api/downloads/tracker-sync/update', { method: 'POST' }),
 
   addUri: (payload: { uri: string; dir?: string }) =>
     request<{ gid: string }>('/api/downloads', {

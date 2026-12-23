@@ -83,6 +83,10 @@ pub struct AppState {
     pub delete_tickets: Arc<api::files_mutate::DeleteTickets>,
     /// aria2 兼容下载引擎（设计文档 3.10，v4.9.26）
     pub downloads: Arc<core::download::DownloadManager>,
+    /// Tracker 手动列表 + 订阅源状态：合并后的生效列表交给 `downloads`
+    pub tracker_state: Arc<std::sync::RwLock<core::tracker_sync::TrackerState>>,
+    /// Tracker 订阅更新/配置的串行锁（避免并发抓取与写库互相覆盖）
+    pub tracker_sync_lock: Arc<tokio::sync::Mutex<()>>,
     /// tus 分块上传会话表（设计文档 3.2.3.1）
     pub tus: Arc<api::upload_tus::TusStore>,
     /// 哈希并发槽位（上限 2，设计文档 6.2）
@@ -426,6 +430,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     //
     // 页面上改这个值**不需要重启**：`POST /api/downloads/roots` 写库 + 热换内存。
     // `[download].roots` 只在库里还没有值时当一次性种子（能映射到挂载点的才导入）。
+    //
+    // 库里没有值（从未保存过）时每次启动按当前挂载点动态解析默认根，**不写库**：
+    // 否则首次启动的瞬间状态（挂载点还没上线、退回程序目录）会被固化下来，之后
+    // 挂载点变了也不会跟随。只有用户在下载页保存才落库。
     let mounts_at_start = core::path_guard::load(&config, &cwd);
     let download_roots: Vec<core::download::DownloadRoot> = {
         const KEY: &str = core::download::ROOTS_SETTING;
@@ -447,10 +455,6 @@ async fn run(cli: Cli) -> Result<(), String> {
                     {
                         seeded.push(fallback);
                     }
-                    let json = serde_json::to_string(&seeded)
-                        .map_err(|e| format!("encode download roots failed: {e}"))?;
-                    auth.put_setting(KEY, &json)
-                        .map_err(|e| format!("persist download roots failed: {e}"))?;
                     seeded
                 }
             };
@@ -464,25 +468,19 @@ async fn run(cli: Cli) -> Result<(), String> {
                  (needs an online, writable mount point)"
             );
         }
-        for root in &roots {
-            if let Err(err) = std::fs::create_dir_all(&root.path) {
-                crate::log_warn!("create download root {} failed: {err}", root.path.display());
-            }
-        }
+        // 这里只解析路径，不建目录：目录在用户保存目录设置或任务真正落盘前
+        // 按需创建（见 `api::downloads::set_roots` 与 `DownloadManager` 的 add_*）。
         roots
     };
 
     // BitTorrent 会话（v4.9.27）：DHT / 入站监听都在这里起。
     // 起不来只降级成 HTTP-only，不让整个服务跟着挂 —— BT 是附加能力。
     let bt_engine = if download_config.enable && download_config.enable_bt {
-        // BT 会话需要一个具体的下载目录（librqbit 的 session 默认路径），取
-        // 白名单里第一个在线条目；一个都没有时退回 `<data>/downloads` 只为让
-        // 会话能起来，实际 add 会被 `resolve_dir` 拒绝并提示去页面配目录。
-        let default_root = download_roots
-            .iter()
-            .find(|root| root.online)
-            .map(|root| root.path.clone())
-            .unwrap_or_else(|| data_dir.join("downloads"));
+        // 会话构造只需要一个默认输出目录占位：真实任务在 add_torrent 里一律显式传
+        // 校验过的保存根，并在落盘前按需建目录（没有可用根时 `resolve_dir` 直接
+        // 拒绝并提示去页面配置）。传必然存在的 data_dir，避免为下载目录提前
+        // 建出空文件夹。
+        let default_root = data_dir.clone();
         match core::bt::BtEngine::start(
             default_root,
             &data_dir,
@@ -542,6 +540,25 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     };
 
+    // Tracker 订阅配置与各源缓存：同样以数据库为准；JSON 损坏时退回全关的
+    // 默认值（不影响手动列表），不因为一段坏配置挡住启动。
+    let tracker_sync = {
+        let stored = auth
+            .setting(core::tracker_sync::SYNC_SETTING)
+            .map_err(|e| format!("read tracker sync failed: {e}"))?;
+        match core::tracker_sync::TrackerSubscriptions::from_setting(stored.as_deref()) {
+            Ok(subs) => subs,
+            Err(err) => {
+                crate::log_warn!(
+                    "stored {} is invalid ({err}); tracker subscriptions reset to defaults",
+                    core::tracker_sync::SYNC_SETTING
+                );
+                core::tracker_sync::TrackerSubscriptions::default()
+            }
+        }
+    };
+    let effective_trackers = core::tracker_sync::merge_effective(&download_trackers, &tracker_sync);
+
     let downloads = Arc::new(core::download::DownloadManager::new(
         // 重定向由 download::send_following 自己跟：reqwest 的自动跟随会在
         // 跨源跳转时丢掉 Cookie / Referer / Authorization（插件传下来的鉴权头
@@ -558,8 +575,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         download_config.enable,
         bt_engine,
     ));
-    // 启动时装载 Tracker 列表（之后改列表走页面 / RPC，不重启）
-    downloads.replace_trackers(download_trackers);
+    // 启动时装载 Tracker 列表（手动 + 订阅合并后的生效列表；之后改走页面 / RPC）
+    downloads.replace_trackers(effective_trackers);
 
     // 上传运行时设置（数据库权威）：`[media].upload_chunk_size_mb` /
     // `upload_retry_count` 只在库里没有值时当一次性种子导入，之后设置页写库。
@@ -602,6 +619,11 @@ async fn run(cli: Cli) -> Result<(), String> {
         dav: Arc::new(api::webdav::DavCache::new()),
         delete_tickets: Arc::new(api::files_mutate::DeleteTickets::default()),
         downloads,
+        tracker_state: Arc::new(std::sync::RwLock::new(core::tracker_sync::TrackerState {
+            manual: download_trackers,
+            subs: tracker_sync,
+        })),
+        tracker_sync_lock: Arc::new(tokio::sync::Mutex::new(())),
         tus: Arc::new(api::upload_tus::TusStore::new(data_dir.join("uploads_tmp"))),
         hash_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         started,
@@ -708,6 +730,8 @@ async fn run(cli: Cli) -> Result<(), String> {
     spawn_media_janitor(state.clone());
     // 媒体索引预建 + 定时增量（v4.8.0）
     spawn_media_indexer(state.clone());
+    // Tracker 订阅自动更新（默认关闭，用户打开才联网）
+    spawn_tracker_sync(state.clone());
     // `.asmoday-part` 残留清理：不阻塞启动（设计文档 3.2.6.4）
     spawn_part_cleanup(state.clone());
 
@@ -1236,6 +1260,14 @@ fn protected_routes() -> Router<AppState> {
             "/api/downloads/trackers",
             post(api::downloads::set_trackers),
         )
+        .route(
+            "/api/downloads/tracker-sync",
+            post(api::downloads::set_tracker_sync),
+        )
+        .route(
+            "/api/downloads/tracker-sync/update",
+            post(api::downloads::update_tracker_sync),
+        )
         .route("/api/downloads/torrents", post(api::downloads::add_torrent))
         .route("/api/downloads/stopped", delete(api::downloads::purge))
         .route("/api/downloads/{gid}/pause", post(api::downloads::pause))
@@ -1465,6 +1497,36 @@ async fn build_router(state: AppState) -> Router {
             },
         ))
         .with_state(state)
+}
+
+/// Tracker 订阅自动更新：默认关闭，用户打开后才联网。
+///
+/// 每 60 秒看一次是否到期（`last_check` 与 `interval_hours`），这样设备休眠、
+/// 进程重启后都能补跑；与手动「立即更新」的互斥在 `run_tracker_update` 里。
+fn spawn_tracker_sync(state: AppState) {
+    tokio::spawn(async move {
+        // 让启动流程与首屏请求先就绪，别抢资源
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        loop {
+            let should_try = if !state.downloads.enabled() || !state.downloads.bt_enabled() {
+                false
+            } else {
+                let guard = state
+                    .tracker_state
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                guard.subs.auto_update
+                    && !guard.subs.enabled.is_empty()
+                    && guard.subs.is_due(core::tracker_sync::now_unix())
+            };
+            if should_try
+                && let Err(err) = api::downloads::run_tracker_update(&state, true).await
+            {
+                crate::log_warn!("tracker auto-update failed: {err}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
 }
 
 /// 媒体索引后台维护（v4.8.0）：启动后预建一遍，之后按 `[media].index_scan_interval_secs` 轮询。

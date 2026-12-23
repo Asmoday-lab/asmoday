@@ -150,13 +150,26 @@
   "trackers": {
     "title": "BitTorrent trackers",
     "live": "applies to new torrents",
-    "hint": "One per line, appended to every new download's announce list (same as aria2's bt-tracker); trackers inside the torrent are kept. Torrents already running are not touched — re-add them to pick up the new list.",
+    "hint": "Manual list, one per line; merged with the subscription sources below. The effective list is appended to every new download's announce list (same as aria2's bt-tracker); trackers inside the torrent are kept. Only new torrents are affected — running ones are not touched.",
     "placeholder": "udp://tracker.example.org:1337/announce",
     "fillCommon": "Fill common list",
     "clear": "Clear",
     "save": "Save trackers",
     "saved": "Trackers saved, effective for new torrents",
     "btOff": "BitTorrent is off — enable it above and restart asmoday.",
-    "rejected": "Dropped {entry}"
+    "rejected": "Dropped {entry}",
+    "sourcesTitle": "Subscription sources",
+    "effectiveSummary": "Effective {effective} ({manual} manual)",
+    "sourceStatus": "{count} entries · last success: {time}",
+    "sourceNever": "Not updated yet",
+    "sourceError": "Last update failed: {message}",
+    "autoUpdate": "Auto-update",
+    "intervalHours": "{hours} h",
+    "updateNow": "Update now",
+    "updating": "Updating…",
+    "syncSaved": "Subscription settings saved",
+    "updated": "Tracker list updated",
+    "partialFailed": "{count} source(s) failed to update; the last successful list was kept",
+    "syncHint": "Select sources and click Update now to fetch; auto-update is off by default and checks in the background at the chosen interval. Results merge with the manual list and apply to new torrents only."
   }
 }

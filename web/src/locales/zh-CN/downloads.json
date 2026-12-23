@@ -150,13 +150,26 @@
   "trackers": {
     "title": "BitTorrent Tracker",
     "live": "对新任务生效",
-    "hint": "一行一个，追加到每个新下载的 announce 列表（同 aria2 的 bt-tracker）；种子自带的 tracker 不受影响。已经在跑的任务不追溯，重新添加才会用上新列表。",
+    "hint": "手动列表一行一个，可与下方订阅源去重合并。生效列表会追加到每个新下载的 announce 列表（同 aria2 的 bt-tracker），种子自带的 tracker 不受影响；只对新任务生效，运行中的任务不追溯。",
     "placeholder": "udp://tracker.example.org:1337/announce",
     "fillCommon": "填入常用列表",
     "clear": "清空",
     "save": "保存 Tracker",
     "saved": "Tracker 已保存，对新任务生效",
     "btOff": "BitTorrent 未启用，先在上面打开「启用 BitTorrent」并重启 asmoday。",
-    "rejected": "已丢弃 {entry}"
+    "rejected": "已丢弃 {entry}",
+    "sourcesTitle": "订阅源",
+    "effectiveSummary": "生效 {effective} 条（手动 {manual} 条）",
+    "sourceStatus": "{count} 条 · 上次成功：{time}",
+    "sourceNever": "尚未更新",
+    "sourceError": "最近一次更新失败：{message}",
+    "autoUpdate": "自动更新",
+    "intervalHours": "{hours} 小时",
+    "updateNow": "立即更新",
+    "updating": "更新中…",
+    "syncSaved": "订阅设置已保存",
+    "updated": "Tracker 列表已更新",
+    "partialFailed": "有 {count} 个源更新失败，已保留上次成功的列表",
+    "syncHint": "勾选源后点「立即更新」抓取；自动更新默认关闭，开启后按间隔在后台检查并更新。订阅结果与手动列表去重合并，只对新任务生效。"
   }
 }

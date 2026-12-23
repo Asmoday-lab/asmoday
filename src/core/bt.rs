@@ -136,11 +136,23 @@ impl BtEngine {
         paused: bool,
         trackers: &[String],
     ) -> Result<TorrentHandle, String> {
+        // 私有种子（BEP 27）只用种子自带的 tracker：实例级公共列表不追加给它。
+        // librqbit 在 private 时只保留第一个 tracker；若种子自身没有 announce，
+        // 追加的公共列表会被当成唯一入口，等于把私有任务 announce 到公共 tracker。
+        let mut attach: &[String] = trackers;
         let add = match source {
             TorrentSource::Magnet(uri) => {
-                AddTorrent::from_url(crate::core::download::magnet_with_trackers(&uri, trackers))
+                AddTorrent::from_url(crate::core::download::magnet_with_trackers(&uri, attach))
             }
-            TorrentSource::Bytes(bytes) => AddTorrent::from_bytes(bytes),
+            TorrentSource::Bytes(bytes) => {
+                let private = librqbit::torrent_from_bytes::<librqbit::ByteBufOwned>(&bytes)
+                    .map(|meta| meta.info.private)
+                    .unwrap_or(false);
+                if private {
+                    attach = &[];
+                }
+                AddTorrent::from_bytes(bytes)
+            }
         };
         let options = AddTorrentOptions {
             output_folder: Some(dir.to_string_lossy().into_owned()),
@@ -149,7 +161,7 @@ impl BtEngine {
             paused,
             only_files,
             // 空列表给 None：别把「没配 tracker」变成「显式空列表」
-            trackers: (!trackers.is_empty()).then(|| trackers.to_vec()),
+            trackers: (!attach.is_empty()).then(|| attach.to_vec()),
             ..Default::default()
         };
         match self
