@@ -156,7 +156,7 @@ Configuration is TOML. Resolution order: `-c` flag → `ASMODAY_CONFIG_PATH` →
 | `[server]` | Listen address and port, TLS, proxy compatibility, batch limits |
 | `[auth]` | Local login switch, proxy trust (SSO) |
 | `[system]` | Mounts (`[[system.mounts]]`), symlink policy (file manager `follow_symlinks`, media library `media_symlink_scope`) |
-| `[media]` | Thumbnail cache size and idle retention, media tool path, upload size limit, upload chunk size |
+| `[media]` | Thumbnail cache size and idle retention, media tool path, upload size limit (chunk size and retry count live in the database via Settings; config values are one-time seeds) |
 | `[terminal]` | Custom shell and args, idle keep-alive, concurrent sessions |
 | `[log]` | Console and file levels, access log, text or JSON output |
 | `[[services]]` | External services on the home page and their proxy options |
@@ -292,7 +292,7 @@ Issues and pull requests are welcome. Before you open one:
 3. Keep UI strings in `vue-i18n` — no hardcoded Chinese or English in components;
 4. Use `type(scope): summary` commit messages, e.g. `fix(player): correct bar height`.
 
-Releases are triggered by maintainers pushing an annotated tag: `vYYYY.MM.DD-beta.N` (date of the release, N counts releases on that day from 1), with the Cargo version kept in sync as `YYYY.M.D-beta.N` (semver forbids leading zeros). For example, `v2026.12.03-beta.1` corresponds to `2026.12.3-beta.1`. Tagged releases are always full releases (the prerelease badge belongs exclusively to the rolling `preview`); they do not overwrite the `latest` image.
+Releases are triggered by maintainers pushing an annotated tag: `vYYYY.MM.DD-beta.N` (date of the release, N counts releases on that day from 1), with the Cargo version kept in sync as `YYYY.M.D-beta.N` (semver forbids leading zeros). For example, `v2026.12.03-beta.1` corresponds to `2026.12.3-beta.1`. Tagged releases are published as prereleases (so they are not auto-marked Latest) and do not overwrite the `latest` image.
 
 ## License
 

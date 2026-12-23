@@ -161,7 +161,7 @@ asmoday.example.com {
 | `[server]` | 监听地址、端口、TLS、反向代理兼容、批量操作上限 |
 | `[auth]` | 本地登录开关、代理信任（SSO） |
 | `[system]` | 挂载点 `[[system.mounts]]`、软链接策略（文件管理 `follow_symlinks`、媒体库 `media_symlink_scope`） |
-| `[media]` | 缩略图缓存容量与闲置天数、媒体工具路径、上传大小上限、分块上传片大小 |
+| `[media]` | 缩略图缓存容量与闲置天数、媒体工具路径、上传大小上限（分块大小与失败重试次数以设置页入库值为准，配置里仅作首次种子） |
 | `[terminal]` | 自定义 shell / 参数、断线保活时长、并发会话数 |
 | `[log]` | 控制台与文件级别、访问日志、文本或 JSON 输出 |
 | `[[services]]` | 首页聚合的外部服务与反代选项 |
@@ -297,7 +297,7 @@ web/            Vue 3 前端（views/ 页面，components/ 组件，locales/ 中
 3. 界面文案一律走 `vue-i18n`，不要硬编码中文或英文；
 4. 提交信息用 `type(scope): 摘要`，如 `fix(player): 修播放条高度`。
 
-发版由维护者打注释 tag 触发：格式 `vYYYY.MM.DD-beta.N`（日期为当天，N 为当天第几次，从 1 起），Cargo 版本同步为 `YYYY.M.D-beta.N`（semver 不允许前导零）。例如 `v2026.12.03-beta.1` 对应 `2026.12.3-beta.1`。tag 发版一律是正式 Release（预发布标记只属于滚动更新的 `preview`），且不覆盖 `latest` 镜像。
+发版由维护者打注释 tag 触发：格式 `vYYYY.MM.DD-beta.N`（日期为当天，N 为当天第几次，从 1 起），Cargo 版本同步为 `YYYY.M.D-beta.N`（semver 不允许前导零）。例如 `v2026.12.03-beta.1` 对应 `2026.12.3-beta.1`。tag 发版标为预发布（Pre-release，避免被 GitHub 自动设为 Latest），且不覆盖 `latest` 镜像。
 
 ## 许可
 
