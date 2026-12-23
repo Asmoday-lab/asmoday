@@ -271,13 +271,13 @@ pub(crate) fn save_manual_trackers(
 
 /// 引擎接口与订阅操作共用的状态视图（源列表、自动更新开关、计数）。
 fn tracker_sync_json(state: &AppState) -> Value {
-    let (sources, auto_update, interval_hours, last_check, manual_count) = {
+    let (sources, custom_url, auto_update, interval_hours, last_check, manual_count) = {
         let guard = state
             .tracker_state
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let subs = &guard.subs;
-        let sources: Vec<Value> = crate::core::tracker_sync::TRACKER_SOURCES
+        let mut sources: Vec<Value> = crate::core::tracker_sync::TRACKER_SOURCES
             .iter()
             .map(|preset| {
                 let cache = subs.caches.get(preset.id);
@@ -291,8 +291,18 @@ fn tracker_sync_json(state: &AppState) -> Value {
                 })
             })
             .collect();
+        let custom_cache = subs.caches.get(crate::core::tracker_sync::CUSTOM_SOURCE_ID);
+        sources.push(json!({
+            "id": crate::core::tracker_sync::CUSTOM_SOURCE_ID,
+            "name": crate::core::tracker_sync::CUSTOM_SOURCE_NAME,
+            "enabled": subs.custom_enabled(),
+            "count": custom_cache.map(|item| item.entries.len()).unwrap_or(0),
+            "fetched_at": custom_cache.and_then(|item| item.fetched_at),
+            "error": custom_cache.and_then(|item| item.error.as_deref()),
+        }));
         (
             sources,
+            subs.custom_url.clone(),
             subs.auto_update,
             subs.interval_hours,
             subs.last_check,
@@ -301,6 +311,7 @@ fn tracker_sync_json(state: &AppState) -> Value {
     };
     json!({
         "sources": sources,
+        "custom_url": custom_url,
         "auto_update": auto_update,
         "interval_hours": interval_hours,
         "last_check": last_check,
@@ -311,6 +322,9 @@ fn tracker_sync_json(state: &AppState) -> Value {
 
 /// 源 id → 展示名（错误提示里不直接露内部 id）。
 fn source_name(id: &str) -> &'static str {
+    if id == crate::core::tracker_sync::CUSTOM_SOURCE_ID {
+        return crate::core::tracker_sync::CUSTOM_SOURCE_NAME;
+    }
     crate::core::tracker_sync::TRACKER_SOURCES
         .iter()
         .find(|preset| preset.id == id)
@@ -359,7 +373,7 @@ pub async fn set_trackers(
 
 #[derive(Debug, Deserialize)]
 pub struct TrackerSyncRequest {
-    /// 勾选的源 id（只认内置源，未知 id 返回 400）
+    /// 勾选的源 id（内置源 + `custom`，未知 id 返回 400）
     #[serde(default)]
     pub enabled: Vec<String>,
     #[serde(default)]
@@ -367,6 +381,9 @@ pub struct TrackerSyncRequest {
     /// 省略时保留原值；允许 1~720 小时
     #[serde(default)]
     pub interval_hours: Option<u32>,
+    /// 自定义订阅地址（单 URL）；省略时保留原值，空串表示清除
+    #[serde(default)]
+    pub custom_url: Option<String>,
 }
 
 /// POST /api/downloads/tracker-sync：保存 Tracker 订阅源开关、自动更新与间隔。
@@ -388,10 +405,10 @@ pub async fn set_tracker_sync(
         );
     }
     for id in &body.enabled {
-        if !crate::core::tracker_sync::TRACKER_SOURCES
+        let is_builtin = crate::core::tracker_sync::TRACKER_SOURCES
             .iter()
-            .any(|preset| preset.id == id)
-        {
+            .any(|preset| preset.id == id);
+        if !is_builtin && id != crate::core::tracker_sync::CUSTOM_SOURCE_ID {
             return error(StatusCode::BAD_REQUEST, format!("未知的 Tracker 源：{id}"));
         }
     }
@@ -409,6 +426,15 @@ pub async fn set_tracker_sync(
             );
         }
     }
+    let requested_custom_url = match body.custom_url.as_deref() {
+        Some(raw) => match crate::core::tracker_sync::normalize_custom_url(raw) {
+            Ok(url) => Some(url),
+            Err(err) => {
+                return error(StatusCode::BAD_REQUEST, format!("自定义订阅地址无效：{err}"));
+            }
+        },
+        None => None,
+    };
     let _guard = state.tracker_sync_lock.lock().await;
     let (mut next, manual, has_missing_cache) = {
         let guard = state
@@ -416,24 +442,39 @@ pub async fn set_tracker_sync(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut next = guard.subs.clone();
-        let new_enabled: Vec<String> = crate::core::tracker_sync::TRACKER_SOURCES
+        if let Some(url) = requested_custom_url && url != next.custom_url {
+            // 换了地址：旧缓存属于旧地址，不能继续参与合并
+            next.caches.remove(crate::core::tracker_sync::CUSTOM_SOURCE_ID);
+            next.custom_url = url;
+        }
+        let custom_requested = body
+            .enabled
+            .iter()
+            .any(|id| id == crate::core::tracker_sync::CUSTOM_SOURCE_ID);
+        if custom_requested && next.custom_url.is_empty() {
+            return error(StatusCode::BAD_REQUEST, "请先填写自定义订阅地址");
+        }
+        let mut new_enabled: Vec<String> = crate::core::tracker_sync::TRACKER_SOURCES
             .iter()
             .filter(|preset| body.enabled.iter().any(|id| id == preset.id))
             .map(|preset| preset.id.to_string())
             .collect();
+        if custom_requested {
+            new_enabled.push(crate::core::tracker_sync::CUSTOM_SOURCE_ID.to_string());
+        }
+        next.enabled = new_enabled;
+        next.auto_update = body.auto_update;
+        if let Some(hours) = body.interval_hours {
+            next.interval_hours = hours;
+        }
         let mut has_missing_cache = false;
-        for id in &new_enabled {
+        for id in &next.enabled {
             let cache = next.caches.get(id);
             let fetched = cache.and_then(|item| item.fetched_at);
             if fetched.is_none() {
                 has_missing_cache = true;
                 break;
             }
-        }
-        next.enabled = new_enabled;
-        next.auto_update = body.auto_update;
-        if let Some(hours) = body.interval_hours {
-            next.interval_hours = hours;
         }
         (next, guard.manual.clone(), has_missing_cache)
     };
@@ -511,7 +552,8 @@ pub(crate) async fn run_tracker_update(
         .subs
         .clone();
     let enabled = current.enabled_presets();
-    if enabled.is_empty() {
+    let custom_enabled = current.custom_enabled();
+    if enabled.is_empty() && !custom_enabled {
         if only_if_due {
             // 自动检查与用户在锁外刚取消勾选之间可能夹着一次变更：安静跳过
             return Ok(TrackerUpdateOutcome {
@@ -546,6 +588,27 @@ pub(crate) async fn run_tracker_update(
                 cache.error = Some(message.clone());
                 failed.push(TrackerSourceFailure {
                     id: preset.id.to_string(),
+                    message,
+                });
+            }
+        }
+    }
+    if custom_enabled {
+        let custom_id = crate::core::tracker_sync::CUSTOM_SOURCE_ID;
+        let custom_url = next.custom_url.clone();
+        match fetcher.fetch_url(&custom_url).await {
+            Ok(entries) => {
+                let cache = next.caches.entry(custom_id.to_string()).or_default();
+                cache.entries = entries;
+                cache.fetched_at = Some(now);
+                cache.error = None;
+                updated.push(custom_id.to_string());
+            }
+            Err(message) => {
+                let cache = next.caches.entry(custom_id.to_string()).or_default();
+                cache.error = Some(message.clone());
+                failed.push(TrackerSourceFailure {
+                    id: custom_id.to_string(),
                     message,
                 });
             }

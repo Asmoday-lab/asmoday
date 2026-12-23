@@ -1,8 +1,8 @@
-//! BT Tracker 订阅源：内置公开列表源、手动/订阅合并与安全抓取。
+//! BT Tracker 订阅源：内置公开列表源 + 单个自定义 URL、手动/订阅合并与安全抓取。
 //!
 //! 为什么不交给前端拉：页面受 CORS 限制，自部署环境也可能连不上 GitHub；
-//! 后端只接受**内置固定白名单**（主地址 + 备用镜像），跳转逐跳校验，并限制
-//! 响应大小，不开放任意 URL，避免把「更新订阅」做成 SSRF 入口。
+//! 内置源是固定白名单（主地址 + 备用镜像），另允许用户填一个自定义 https
+//! 公网地址（仿 BitComet 单 URL），所有请求都逐跳校验并限制响应大小。
 //!
 //! 语义：数据库 `download_trackers` 是**手动列表**，`download_tracker_sync`
 //! 存订阅开关与各源缓存；两者合并（手动在前、订阅在后、去重）得到生效列表
@@ -31,6 +31,12 @@ const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// 最多跟几跳重定向；每一跳都要重新过 [`validate_source_url`]。
 const MAX_REDIRECTS: usize = 3;
+/// 自定义订阅源固定 id（单个 URL，仿 BitComet）。
+pub const CUSTOM_SOURCE_ID: &str = "custom";
+/// 自定义订阅源展示名（服务端错误提示里使用）。
+pub const CUSTOM_SOURCE_NAME: &str = "自定义订阅";
+/// 自定义订阅地址长度上限。
+const MAX_CUSTOM_URL_LEN: usize = 2048;
 
 /// 一个内置订阅源：主地址 + 备用镜像（按顺序尝试，第一个成功即止）。
 pub struct TrackerSourcePreset {
@@ -80,9 +86,12 @@ pub struct TrackerCache {
 /// `download_tracker_sync` 的完整形状：用户开关 + 每源缓存。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrackerSubscriptions {
-    /// 已勾选的源 id（只认内置源；未知 id 在 [`Self::sanitize`] 里丢掉）
+    /// 已勾选的源 id（内置源 + 可选的 `custom`；未知 id 在 [`Self::sanitize`] 里丢掉）
     #[serde(default)]
     pub enabled: Vec<String>,
+    /// 自定义订阅地址（单 URL，仿 BitComet；空 = 未配置）
+    #[serde(default)]
+    pub custom_url: String,
     /// 自动更新开关（默认关闭：不替用户静默联网）
     #[serde(default)]
     pub auto_update: bool,
@@ -103,6 +112,7 @@ impl Default for TrackerSubscriptions {
     fn default() -> Self {
         Self {
             enabled: Vec::new(),
+            custom_url: String::new(),
             auto_update: false,
             interval_hours: DEFAULT_INTERVAL_HOURS,
             last_check: None,
@@ -121,19 +131,28 @@ impl TrackerSubscriptions {
         Ok(parsed.sanitize())
     }
 
-    /// 清掉不认识的源 id、重复项与越界的间隔；缓存条目顺带按现有规则归一化。
-    /// 每次启动都会过一遍，坏配置不会把生效列表拖坏。
+    /// 清掉不认识的源 id、重复项与越界的间隔；自定义地址非法时连同它的启用
+    /// 状态与缓存一起清掉。每次启动都会过一遍，坏配置不会把生效列表拖坏。
     pub fn sanitize(mut self) -> Self {
-        self.enabled = TRACKER_SOURCES
+        self.custom_url = normalize_custom_url(&self.custom_url).unwrap_or_default();
+        let custom_ready = !self.custom_url.is_empty();
+        let mut enabled: Vec<String> = TRACKER_SOURCES
             .iter()
             .filter(|preset| self.enabled.iter().any(|id| id == preset.id))
             .map(|preset| preset.id.to_string())
             .collect();
+        if custom_ready && self.enabled.iter().any(|id| id == CUSTOM_SOURCE_ID) {
+            enabled.push(CUSTOM_SOURCE_ID.to_string());
+        }
+        self.enabled = enabled;
         self.interval_hours = self
             .interval_hours
             .clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS);
         self.caches
             .retain(|id, _| TRACKER_SOURCES.iter().any(|preset| preset.id == id));
+        if !custom_ready {
+            self.caches.remove(CUSTOM_SOURCE_ID);
+        }
         for cache in self.caches.values_mut() {
             let entries = std::mem::take(&mut cache.entries);
             cache.entries = normalize_trackers(&entries).trackers;
@@ -147,6 +166,11 @@ impl TrackerSubscriptions {
 
     pub fn is_enabled(&self, id: &str) -> bool {
         self.enabled.iter().any(|item| item == id)
+    }
+
+    /// 自定义源是否启用（必须已经填了地址）。
+    pub fn custom_enabled(&self) -> bool {
+        !self.custom_url.is_empty() && self.is_enabled(CUSTOM_SOURCE_ID)
     }
 
     pub fn enabled_presets(&self) -> Vec<&'static TrackerSourcePreset> {
@@ -173,7 +197,8 @@ pub struct TrackerState {
     pub subs: TrackerSubscriptions,
 }
 
-/// 生效列表：手动在前，其次按内置源顺序追加上次成功的订阅结果，最后归一化去重。
+/// 生效列表：手动在前，其次按内置源顺序追加上次成功的订阅结果，最后是自定义源，
+/// 统一归一化去重。
 pub fn merge_effective(manual: &[String], subs: &TrackerSubscriptions) -> Vec<String> {
     let mut raw: Vec<String> = manual.to_vec();
     for preset in TRACKER_SOURCES {
@@ -182,6 +207,9 @@ pub fn merge_effective(manual: &[String], subs: &TrackerSubscriptions) -> Vec<St
         {
             raw.extend(cache.entries.iter().cloned());
         }
+    }
+    if subs.custom_enabled() && let Some(cache) = subs.caches.get(CUSTOM_SOURCE_ID) {
+        raw.extend(cache.entries.iter().cloned());
     }
     normalize_trackers(&raw).trackers
 }
@@ -206,8 +234,27 @@ pub fn parse_source_entries(text: &str) -> Vec<String> {
     normalize_trackers(&lines).trackers
 }
 
+/// 校验并规范化自定义订阅地址：去首尾空白；空串表示未配置。
+///
+/// 与内置源同一口径：仅 https、公网、不带凭据；只接受单个地址（不允许空白/换行）。
+pub fn normalize_custom_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > MAX_CUSTOM_URL_LEN {
+        return Err(format!("地址过长（上限 {MAX_CUSTOM_URL_LEN} 字符）"));
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err("地址不能包含空白字符".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|err| format!("URL 不合法：{err}"))?;
+    validate_source_url(&parsed)?;
+    Ok(trimmed.to_string())
+}
+
 /// 只允许 https 公网地址：拒绝 http、带凭据的 URL、localhost / 内网 / 链路本地 IP 字面量。
-/// 预置 URL 是固定的，这里是防线：跳转与以后新增源都不能把服务端变成内网探测器。
+/// 预置 URL 是固定的，这里是防线：跳转与自定义源都不能把服务端变成内网探测器。
 fn validate_source_url(url: &reqwest::Url) -> Result<(), String> {
     if url.scheme() != "https" {
         return Err(format!("只允许 https 地址（收到 {}）", url.scheme()));
@@ -298,6 +345,11 @@ impl TrackerFetcher {
         })
     }
 
+    /// 抓取自定义订阅地址（同样逐跳校验、限时并限制响应大小）。
+    pub async fn fetch_url(&self, raw_url: &str) -> Result<Vec<String>, String> {
+        self.fetch_one(raw_url).await
+    }
+
     async fn fetch_one(&self, raw_url: &str) -> Result<Vec<String>, String> {
         let mut url = reqwest::Url::parse(raw_url).map_err(|err| format!("URL 不合法：{err}"))?;
         for _ in 0..=MAX_REDIRECTS {
@@ -376,6 +428,7 @@ mod tests {
         }
         TrackerSubscriptions {
             enabled: enabled.iter().map(|id| (*id).to_string()).collect(),
+            custom_url: String::new(),
             auto_update: false,
             interval_hours: DEFAULT_INTERVAL_HOURS,
             last_check: None,
@@ -434,6 +487,69 @@ mod tests {
             merge_effective(&[], &subs),
             vec!["udp://ng.example:1337/announce"]
         );
+    }
+
+    #[test]
+    fn custom_cache_ignored_when_disabled() {
+        let mut subs = make_subs(
+            &["custom"],
+            &[("custom", &["udp://custom.example:1337/announce"])],
+        );
+        subs.custom_url = "https://example.com/list.txt".to_string();
+        assert_eq!(
+            merge_effective(&[], &subs),
+            vec!["udp://custom.example:1337/announce"]
+        );
+        subs.enabled.clear();
+        assert!(merge_effective(&[], &subs).is_empty());
+    }
+
+    #[test]
+    fn custom_url_sanitize_keeps_cache_only_when_valid_and_enabled() {
+        let raw = r#"{"enabled":["custom"],"custom_url":"  https://example.com/list.txt  ","caches":{"custom":{"entries":["udp://custom.example:1337/announce"]}}}"#;
+        let parsed = TrackerSubscriptions::from_setting(Some(raw)).unwrap();
+        assert_eq!(parsed.enabled, vec!["custom"]);
+        assert_eq!(parsed.custom_url, "https://example.com/list.txt");
+        assert_eq!(
+            merge_effective(&[], &parsed),
+            vec!["udp://custom.example:1337/announce"]
+        );
+
+        // 清空或非法地址：禁用自定义源并删掉缓存，避免旧列表继续生效
+        for bad in [
+            "",
+            "http://example.com/list.txt",
+            "https://127.0.0.1/list.txt",
+            "https://example.com/a b.txt",
+        ] {
+            let raw = format!(
+                r#"{{"enabled":["custom"],"custom_url":"{bad}","caches":{{"custom":{{"entries":["udp://custom.example:1337/announce"]}}}}}}"#
+            );
+            let parsed = TrackerSubscriptions::from_setting(Some(&raw)).unwrap();
+            assert!(parsed.enabled.is_empty(), "bad={bad}");
+            assert!(!parsed.caches.contains_key("custom"), "bad={bad}");
+            assert!(merge_effective(&[], &parsed).is_empty(), "bad={bad}");
+        }
+    }
+
+    #[test]
+    fn custom_url_accepts_public_https_and_rejects_unsafe() {
+        assert_eq!(normalize_custom_url("").unwrap(), "");
+        assert_eq!(
+            normalize_custom_url("  https://example.com/list.txt  ").unwrap(),
+            "https://example.com/list.txt"
+        );
+        for bad in [
+            "http://example.com/list.txt",
+            "https://localhost/list.txt",
+            "https://192.168.1.2/list.txt",
+            "https://user:pass@example.com/list.txt",
+            "https://example.com/a\nb",
+        ] {
+            assert!(normalize_custom_url(bad).is_err(), "bad={bad}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(MAX_CUSTOM_URL_LEN));
+        assert!(normalize_custom_url(&long).is_err());
     }
 
     #[test]

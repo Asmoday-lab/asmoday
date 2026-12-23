@@ -92,7 +92,10 @@ export interface TrackerSourceState {
 
 /** Tracker 订阅配置 + 各源缓存视图 */
 export interface TrackerSyncInfo {
+  /** 内置源 + 末尾固定一条 id=custom 的自定义源状态 */
   sources: TrackerSourceState[]
+  /** 自定义订阅地址（单 URL，空串表示未配置） */
+  custom_url: string
   auto_update: boolean
   interval_hours: number
   /** 最近一次更新尝试时间（Unix 秒） */
@@ -175,6 +178,8 @@ export const downloadsApi = {
     enabled: string[]
     auto_update: boolean
     interval_hours: number
+    /** 省略表示不改；空串表示清除自定义订阅地址 */
+    custom_url?: string
   }) =>
     request<TrackerPayload>('/api/downloads/tracker-sync', {
       method: 'POST',

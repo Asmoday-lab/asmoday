@@ -163,6 +163,9 @@
     "sourceStatus": "{count} entries · last success: {time}",
     "sourceNever": "Not updated yet",
     "sourceError": "Last update failed: {message}",
+    "customName": "Custom subscription",
+    "customPlaceholder": "https://example.com/trackers.txt",
+    "customSave": "Save URL",
     "autoUpdate": "Auto-update",
     "intervalHours": "{hours} h",
     "updateNow": "Update now",
@@ -170,6 +173,6 @@
     "syncSaved": "Subscription settings saved",
     "updated": "Tracker list updated",
     "partialFailed": "{count} source(s) failed to update; the last successful list was kept",
-    "syncHint": "Select sources and click Update now to fetch; auto-update is off by default and checks in the background at the chosen interval. Results merge with the manual list and apply to new torrents only."
+    "syncHint": "Select sources and click Update now to fetch; auto-update is off by default and checks in the background at the chosen interval. Results merge with the manual list and apply to new torrents only. A custom subscription takes one public https URL; tick it after saving."
   }
 }

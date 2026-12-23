@@ -163,6 +163,9 @@
     "sourceStatus": "{count} 条 · 上次成功：{time}",
     "sourceNever": "尚未更新",
     "sourceError": "最近一次更新失败：{message}",
+    "customName": "自定义订阅",
+    "customPlaceholder": "https://example.com/trackers.txt",
+    "customSave": "保存地址",
     "autoUpdate": "自动更新",
     "intervalHours": "{hours} 小时",
     "updateNow": "立即更新",
@@ -170,6 +173,6 @@
     "syncSaved": "订阅设置已保存",
     "updated": "Tracker 列表已更新",
     "partialFailed": "有 {count} 个源更新失败，已保留上次成功的列表",
-    "syncHint": "勾选源后点「立即更新」抓取；自动更新默认关闭，开启后按间隔在后台检查并更新。订阅结果与手动列表去重合并，只对新任务生效。"
+    "syncHint": "勾选源后点「立即更新」抓取；自动更新默认关闭，开启后按间隔在后台检查并更新。订阅结果与手动列表去重合并，只对新任务生效。自定义订阅为单个 https 公网地址，保存后可勾选启用。"
   }
 }

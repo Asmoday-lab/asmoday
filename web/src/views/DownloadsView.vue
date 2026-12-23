@@ -148,12 +148,20 @@ const trackerWarnings = ref<string[]>([])
 /** 订阅配置保存 / 立即更新各自的忙碌态（互斥，避免边改配置边抓取） */
 const trackerSyncBusy = ref(false)
 const trackerUpdating = ref(false)
+/** 自定义订阅地址草稿（单 URL，仿 BitComet；点「保存地址」才提交） */
+const customUrlDraft = ref('')
 
 /** 自动更新间隔档位（小时）；后端允许 1~720 */
 const TRACKER_INTERVALS = [6, 12, 24, 72, 168]
 
 /** 订阅状态来自 engine.tracker_sync（后端是权威），这里只做展示 */
 const trackerSync = computed(() => engine.value?.tracker_sync ?? null)
+const builtinSources = computed(
+  () => trackerSync.value?.sources.filter((source) => source.id !== 'custom') ?? [],
+)
+const customSource = computed(
+  () => trackerSync.value?.sources.find((source) => source.id === 'custom') ?? null,
+)
 const syncLocked = computed(
   () => !engine.value?.bt || trackerSyncBusy.value || trackerUpdating.value,
 )
@@ -539,6 +547,8 @@ async function submitAdd() {
 async function openSettings() {
   view.value = 'settings'
   scrollToTop()
+  // 自定义 URL 与订阅开关一样是提交即存：每次进来回到已保存地址，不保留未提交草稿
+  customUrlDraft.value = trackerSync.value?.custom_url ?? ''
   // 只有「三块草稿都已就位」才算来过：上次加载到一半失败，下次进来要重试
   if (draftsReady.value) return
   settingsError.value = ''
@@ -556,6 +566,7 @@ async function openSettings() {
     settings.value = JSON.parse(JSON.stringify(download)) as DownloadConfig
     paramsBaseline.value = JSON.stringify(settings.value)
     if (!engine.value) await loadEngine()
+    customUrlDraft.value = engine.value?.tracker_sync.custom_url ?? ''
     // 保存目录只能选挂载点：拉实时清单（文件页每次进入都重拉，这里同理）
     mounts.value = (await filesApi.mounts()).mounts
     const savedRoots: RootDraft[] = (engine.value?.roots ?? []).map((root) => ({
@@ -603,6 +614,7 @@ function discardDrafts() {
   trackerText.value = trackersBaseline.value.join('\n')
   rootWarnings.value = []
   trackerWarnings.value = []
+  customUrlDraft.value = trackerSync.value?.custom_url ?? ''
   settingsError.value = ''
 }
 
@@ -740,11 +752,13 @@ async function saveTrackerSync(next: {
   enabled: string[]
   auto_update: boolean
   interval_hours: number
-}) {
-  if (syncLocked.value) return
+  custom_url?: string
+}): Promise<boolean> {
+  if (syncLocked.value) return false
   trackerSyncBusy.value = true
   settingsError.value = ''
   let kickUpdate = false
+  let ok = false
   try {
     const result = await downloadsApi.setTrackerSync(next)
     applyTrackerPayload(result)
@@ -754,6 +768,7 @@ async function saveTrackerSync(next: {
     kickUpdate =
       result.tracker_sync.auto_update &&
       result.tracker_sync.sources.some((item) => item.enabled && item.fetched_at === null)
+    ok = true
   } catch (err) {
     settingsError.value = err instanceof Error ? err.message : t('downloads.actionFailed')
     await loadEngine()
@@ -761,6 +776,7 @@ async function saveTrackerSync(next: {
     trackerSyncBusy.value = false
   }
   if (kickUpdate) void updateTrackersNow()
+  return ok
 }
 
 function toggleTrackerSource(source: TrackerSourceState, checked: boolean) {
@@ -774,6 +790,32 @@ function toggleTrackerSource(source: TrackerSourceState, checked: boolean) {
     auto_update: current.auto_update,
     interval_hours: current.interval_hours,
   })
+}
+
+function toggleCustomSource(checked: boolean) {
+  const source = customSource.value
+  if (!source) return
+  toggleTrackerSource(source, checked)
+}
+
+/** 保存自定义订阅地址：首次填入时顺手启用；清空地址则同时停用该源 */
+async function saveCustomUrl() {
+  const current = trackerSync.value
+  if (!current || syncLocked.value) return
+  const url = customUrlDraft.value.trim()
+  const enabled = current.sources
+    .filter((item) => (item.id === 'custom' ? url !== '' && item.enabled : item.enabled))
+    .map((item) => item.id)
+  if (url !== '' && !current.custom_url && !enabled.includes('custom')) {
+    enabled.push('custom')
+  }
+  const ok = await saveTrackerSync({
+    enabled,
+    auto_update: current.auto_update,
+    interval_hours: current.interval_hours,
+    custom_url: url,
+  })
+  if (ok) customUrlDraft.value = trackerSync.value?.custom_url ?? ''
 }
 
 function setTrackerAutoUpdate(checked: boolean) {
@@ -1538,7 +1580,7 @@ onUnmounted(() => {
 
             <div class="mt-2 space-y-2">
               <label
-                v-for="source in trackerSync?.sources ?? []"
+                v-for="source in builtinSources"
                 :key="source.id"
                 class="flex items-start gap-2 rounded-lg border border-line bg-elevated px-2.5 py-2"
                 :class="syncLocked ? 'opacity-60' : ''"
@@ -1571,6 +1613,70 @@ onUnmounted(() => {
                   </span>
                 </span>
               </label>
+
+              <!-- 自定义订阅：单个 https 公网地址（仿 BitComet），保存后才能勾选启用 -->
+              <div
+                class="rounded-lg border border-line bg-elevated px-2.5 py-2"
+                :class="syncLocked ? 'opacity-60' : ''"
+              >
+                <div class="flex items-start gap-2">
+                  <input
+                    type="checkbox"
+                    class="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    :checked="customSource?.enabled ?? false"
+                    :disabled="syncLocked || !trackerSync?.custom_url"
+                    data-testid="tracker-source-custom"
+                    @change="toggleCustomSource(($event.target as HTMLInputElement).checked)"
+                  />
+                  <div class="min-w-0 flex-1">
+                    <span class="block text-[12px] leading-tight text-ink">
+                      {{ t('downloads.trackers.customName') }}
+                    </span>
+                    <div class="mt-1 flex items-center gap-1.5">
+                      <input
+                        v-model="customUrlDraft"
+                        type="url"
+                        class="min-w-0 flex-1 rounded-md border border-line bg-panel px-2 py-1 text-[11px] text-ink outline-none placeholder:text-muted focus:border-accent disabled:opacity-50"
+                        :placeholder="t('downloads.trackers.customPlaceholder')"
+                        :disabled="syncLocked"
+                        data-testid="tracker-custom-url"
+                        @keyup.enter="saveCustomUrl"
+                      />
+                      <button
+                        class="shrink-0 rounded-lg border border-line px-2 py-1 text-[11px] text-ink transition-colors hover:border-accent/50 disabled:opacity-50"
+                        :disabled="
+                          syncLocked ||
+                          customUrlDraft.trim() === (trackerSync?.custom_url ?? '')
+                        "
+                        data-testid="tracker-custom-save"
+                        @click="saveCustomUrl"
+                      >
+                        {{ t('downloads.trackers.customSave') }}
+                      </button>
+                    </div>
+                    <span class="mt-0.5 block text-[11px] leading-relaxed text-muted">
+                      {{
+                        customSource?.fetched_at
+                          ? t('downloads.trackers.sourceStatus', {
+                              count: customSource?.count ?? 0,
+                              time: formatSince(customSource?.fetched_at ?? 0),
+                            })
+                          : t('downloads.trackers.sourceNever')
+                      }}
+                    </span>
+                    <span
+                      v-if="customSource?.error"
+                      class="mt-0.5 block break-words text-[11px] leading-relaxed fg-warn"
+                    >
+                      {{
+                        t('downloads.trackers.sourceError', {
+                          message: customSource?.error ?? '',
+                        })
+                      }}
+                    </span>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
