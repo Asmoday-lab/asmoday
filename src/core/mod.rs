@@ -10,6 +10,7 @@ pub mod config;
 pub mod cover_cache;
 pub mod dir_cache;
 pub mod disk_usage;
+pub mod dns;
 pub mod download;
 pub mod ffmpeg;
 pub mod fs;

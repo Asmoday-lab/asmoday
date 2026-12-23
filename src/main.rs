@@ -563,7 +563,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         // 重定向由 download::send_following 自己跟：reqwest 的自动跟随会在
         // 跨源跳转时丢掉 Cookie / Referer / Authorization（插件传下来的鉴权头
         // 就白给了），而 aria2 的 `--header` 是每一跳原样重发的
-        reqwest::Client::builder()
+        core::dns::configure(reqwest::Client::builder())
             .user_agent("aria2/1.37.0")
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -598,7 +598,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             4,
         )),
         mounts_cache: Arc::new(tokio::sync::Mutex::new(None)),
-        http: reqwest::Client::builder()
+        http: core::dns::configure(reqwest::Client::builder())
             .user_agent("Asmoday/0.1 (reverse-proxy)")
             .build()
             .map_err(|e| format!("failed to build HTTP client: {e}"))?,

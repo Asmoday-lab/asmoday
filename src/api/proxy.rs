@@ -309,7 +309,7 @@ async fn dispatch(
     };
 
     let client = if service.insecure_skip_verify {
-        match reqwest::Client::builder()
+        match crate::core::dns::configure(reqwest::Client::builder())
             .danger_accept_invalid_certs(true)
             .build()
         {
