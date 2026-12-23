@@ -148,11 +148,10 @@ impl TrackerSubscriptions {
         self.interval_hours = self
             .interval_hours
             .clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS);
-        self.caches
-            .retain(|id, _| TRACKER_SOURCES.iter().any(|preset| preset.id == id));
-        if !custom_ready {
-            self.caches.remove(CUSTOM_SOURCE_ID);
-        }
+        self.caches.retain(|id, _| {
+            TRACKER_SOURCES.iter().any(|preset| preset.id == id)
+                || (custom_ready && id == CUSTOM_SOURCE_ID)
+        });
         for cache in self.caches.values_mut() {
             let entries = std::mem::take(&mut cache.entries);
             cache.entries = normalize_trackers(&entries).trackers;
