@@ -647,11 +647,47 @@ pub fn resolve_roots(
     (roots, warnings)
 }
 
-/// 没有配置时给一个动态默认：第一个在线、可写的挂载点下的 `downloads`。
+/// 没有配置时给一个动态默认：优先程序目录下的 `downloads`，否则退回第一个
+/// 在线、可写的挂载点下的 `downloads`。
+///
+/// 「程序目录优先」只在二进制所在目录确实落在某个在线可写挂载点内时成立，
+/// 这样它既能被文件管理看到、也能写成合法的挂载点子路径；装到只读目录或
+/// 挂载点之外（`/usr/bin`、容器只读层等）时自动回退。下载始终落在子目录，
+/// 不与二进制、`config.toml`、`data/` 混放。
 ///
 /// 只作为运行时默认（库里没值时的解析结果），不写库；每次启动按当前挂载点
 /// 重新计算。用户只有真正点了「保存目录」才会把它落库。
 pub fn default_root_spec(mounts: &crate::core::path_guard::MountSet) -> Option<RootSpec> {
+    program_dir_root_spec(mounts).or_else(|| first_writable_root_spec(mounts))
+}
+
+/// 二进制所在目录位于某个在线可写挂载点内时，返回 `<程序目录>/downloads`
+/// 对应的挂载点子路径；否则返回 `None` 交给调用方回退。
+fn program_dir_root_spec(mounts: &crate::core::path_guard::MountSet) -> Option<RootSpec> {
+    let exe_dir = std::fs::canonicalize(crate::core::config::runtime_dir()).ok()?;
+    let mount = mounts.mount_of(&exe_dir)?;
+    if mount.info.readonly {
+        return None;
+    }
+    let root = mount.root.as_ref()?;
+    let rel_dir = rel_under(
+        &crate::core::fs::normalize_display(root),
+        &crate::core::fs::normalize_display(&exe_dir),
+    )?;
+    let rel = normalize_rel(&rel_dir).ok()?;
+    let rel = if rel.is_empty() {
+        "downloads".to_string()
+    } else {
+        format!("{rel}/downloads")
+    };
+    Some(RootSpec {
+        mount_id: mount.info.id.clone(),
+        rel,
+    })
+}
+
+/// 最后一个兜底：第一个在线、可写的挂载点下的 `downloads`。
+fn first_writable_root_spec(mounts: &crate::core::path_guard::MountSet) -> Option<RootSpec> {
     mounts
         .mounts
         .iter()
@@ -3751,6 +3787,97 @@ mod tests {
         assert!(!roots[1].online);
         // 只读、未知、越界各一条
         assert_eq!(warnings.len(), 3, "{warnings:?}");
+    }
+
+    /// 默认保存根优先程序目录：二进制落在在线可写挂载点内时取
+    /// `<程序目录>/downloads`，即使它不是列表里的第一个挂载点。
+    #[test]
+    fn default_root_prefers_program_dir_when_in_writable_mount() {
+        let exe_dir = std::fs::canonicalize(crate::core::config::runtime_dir()).unwrap();
+        let parent = exe_dir.parent().expect("exe dir has parent");
+        let exe_name = exe_dir
+            .file_name()
+            .expect("exe dir has file name")
+            .to_string_lossy()
+            .into_owned();
+        let parent_text = parent.to_string_lossy().into_owned();
+        let set = crate::core::path_guard::MountSet {
+            mounts: vec![
+                test_mount("m0", "Data", "/srv/data", Some("/srv/data"), false),
+                test_mount(
+                    "m1",
+                    "Program",
+                    &crate::core::fs::normalize_display(parent),
+                    Some(parent_text.as_str()),
+                    false,
+                ),
+            ],
+            implicit: false,
+        };
+        let spec = default_root_spec(&set).expect("default root");
+        assert_eq!(spec.mount_id, "m1");
+        assert_eq!(spec.rel, format!("{exe_name}/downloads"));
+    }
+
+    /// 程序目录本身就是挂载点根（无配置时的隐式挂载点）时，直接取根下的
+    /// `downloads`，不能拼出 `/downloads`。
+    #[test]
+    fn default_root_uses_downloads_when_program_dir_is_mount_root() {
+        let exe_dir = std::fs::canonicalize(crate::core::config::runtime_dir()).unwrap();
+        let exe_text = exe_dir.to_string_lossy().into_owned();
+        let mount = test_mount(
+            "m0",
+            "Program Directory",
+            &crate::core::fs::normalize_display(&exe_dir),
+            Some(exe_text.as_str()),
+            false,
+        );
+        let set = crate::core::path_guard::MountSet {
+            mounts: vec![mount],
+            implicit: true,
+        };
+        let spec = default_root_spec(&set).expect("default root");
+        assert_eq!(spec.mount_id, "m0");
+        assert_eq!(spec.rel, "downloads");
+    }
+
+    /// 程序目录不在任何在线可写挂载点内时回退到第一个在线可写挂载点。
+    #[test]
+    fn default_root_falls_back_outside_mounts() {
+        let set = crate::core::path_guard::MountSet {
+            mounts: vec![
+                test_mount("m0", "Readonly", "/srv/ro", Some("/srv/ro"), true),
+                test_mount("m1", "Data", "/srv/data", Some("/srv/data"), false),
+            ],
+            implicit: false,
+        };
+        let spec = default_root_spec(&set).expect("default root");
+        assert_eq!(spec.mount_id, "m1");
+        assert_eq!(spec.rel, "downloads");
+    }
+
+    /// 程序目录落在只读挂载点里时同样回退，不能默认可写目录。
+    #[test]
+    fn default_root_skips_readonly_program_mount() {
+        let exe_dir = std::fs::canonicalize(crate::core::config::runtime_dir()).unwrap();
+        let parent = exe_dir.parent().expect("exe dir has parent");
+        let parent_text = parent.to_string_lossy().into_owned();
+        let set = crate::core::path_guard::MountSet {
+            mounts: vec![
+                test_mount(
+                    "m0",
+                    "Program",
+                    &crate::core::fs::normalize_display(parent),
+                    Some(parent_text.as_str()),
+                    true,
+                ),
+                test_mount("m1", "Data", "/srv/data", Some("/srv/data"), false),
+            ],
+            implicit: false,
+        };
+        let spec = default_root_spec(&set).expect("default root");
+        assert_eq!(spec.mount_id, "m1");
+        assert_eq!(spec.rel, "downloads");
     }
 
     /// 保存目录改完立即生效：旧根立刻不再放行，新根立刻可用（无需重启）
