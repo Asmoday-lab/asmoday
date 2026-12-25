@@ -1608,9 +1608,10 @@ fn apply_text(state: &crate::AppState, raw: &str, runtime: &tokio::runtime::Hand
     let previous = state.config.blocking_read().clone();
     let mut config = config;
     apply_side_effects(state, &previous, &mut config);
+    let bt_changed = bt_runtime_changed(&previous, &config);
     *state.config.blocking_write() = config;
     // BT 会话重建是异步的，放到 tokio runtime 上执行，不阻塞 watcher 线程
-    if bt_runtime_changed(&previous, &config) {
+    if bt_changed {
         let state = state.clone();
         runtime.spawn(async move {
             if let Err(err) = apply_bt_runtime(&state, &previous, &config).await {

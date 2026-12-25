@@ -1236,8 +1236,7 @@ impl DownloadManager {
         paused: bool,
     ) -> Result<String, RpcError> {
         let bt = self
-            .bt
-            .clone()
+            .bt_handle()
             .ok_or_else(|| RpcError::new(2, "bittorrent is disabled on this server"))?;
         let dir = self.resolve_dir(dir.as_deref())?;
         // aria2 会替用户建目录；librqbit 的 output_folder 要求已存在。
