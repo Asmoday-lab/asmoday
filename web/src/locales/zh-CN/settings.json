@@ -215,6 +215,7 @@
     "emptyTarget": "「{id}」的目标地址不能为空"
   },
   "safety": {
+    "BT_PORT_OVERLAPS_SERVER": "server.port 落在 [download] BT 入站端口范围内：HTTP 已先绑定，BT 会自动顺延到范围内下一个空闲端口。",
     "HOST_ALL_INTERFACES_NO_SSL": "监听地址为 0.0.0.0 且未启用 SSL：服务暴露在所有网卡上。若要暴露到公网，请前置 Caddy/Nginx 等 HTTPS 反向代理。",
     "PROXY_TRUST_NO_TRUSTED_IPS": "auth.proxy_trust.enabled 已开启但 trusted_ips 为空：任何人都能伪造头冒充登录用户，已强制关闭。",
     "PROXY_HEADERS_NO_TRUSTED_IPS": "server.proxy.trust_proxy_headers 已开启但 trusted_ips 为空：所有客户端共享同一个代理 IP。",

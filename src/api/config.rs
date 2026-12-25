@@ -62,7 +62,15 @@ pub async fn update_config(
     crate::core::config::apply_side_effects(&state, &previous, &mut incoming);
     {
         let mut guard = state.config.write().await;
-        *guard = incoming;
+        *guard = incoming.clone();
+    }
+    if let Err(message) =
+        crate::core::config::apply_bt_runtime(&state, &previous, &incoming).await
+    {
+        return error(
+            StatusCode::BAD_REQUEST,
+            format!("配置已保存，但 BT 会话热更新失败：{message}"),
+        );
     }
 
     (
@@ -185,7 +193,13 @@ pub async fn update_config_raw(
     crate::core::config::apply_side_effects(&state, &previous, &mut parsed);
     {
         let mut guard = state.config.write().await;
-        *guard = parsed;
+        *guard = parsed.clone();
+    }
+    if let Err(message) = crate::core::config::apply_bt_runtime(&state, &previous, &parsed).await {
+        return error(
+            StatusCode::BAD_REQUEST,
+            format!("配置已保存，但 BT 会话热更新失败：{message}"),
+        );
     }
 
     (

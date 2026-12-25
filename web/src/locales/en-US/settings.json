@@ -215,6 +215,7 @@
     "emptyTarget": "Service {id} needs a target address"
   },
   "safety": {
+    "BT_PORT_OVERLAPS_SERVER": "server.port falls inside [download] BT listen port range: HTTP binds first, so BT will skip to the next free port in the range.",
     "HOST_ALL_INTERFACES_NO_SSL": "Listening on 0.0.0.0 without SSL: the service is exposed on all interfaces. If you plan to expose it to the internet, please use a reverse proxy like Caddy/Nginx with HTTPS.",
     "PROXY_TRUST_NO_TRUSTED_IPS": "auth.proxy_trust.enabled is on but trusted_ips is empty: anyone could forge headers to impersonate a signed-in user. It has been force-disabled.",
     "PROXY_HEADERS_NO_TRUSTED_IPS": "server.proxy.trust_proxy_headers is on but trusted_ips is empty: all clients share the same proxy IP.",

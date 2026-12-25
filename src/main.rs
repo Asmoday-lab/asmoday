@@ -474,8 +474,15 @@ async fn run(cli: Cli) -> Result<(), String> {
         roots
     };
 
+    // HTTP listener 先绑定：BT 会话后启动，即便 BT 端口范围和 server.port 重叠
+    // 也不会自占 Web 端口导致启动失败（BT 会自动顺延或降级为仅出站）。
+    let port = config.server.port;
+    let plan = parse_bind_plan(&listen.0)?;
+    let (listener, addr) = bind_listener(plan, port).await?;
+
     // BitTorrent 会话（v4.9.27）：DHT / 入站监听都在这里起。
     // 起不来只降级成 HTTP-only，不让整个服务跟着挂 —— BT 是附加能力。
+    let mut bt_error: Option<String> = None;
     let bt_engine = if download_config.enable && download_config.enable_bt {
         // 会话构造只需要一个默认输出目录占位：真实任务在 add_torrent 里一律显式传
         // 校验过的保存根，并在落盘前按需建目录（没有可用根时 `resolve_dir` 直接
@@ -501,6 +508,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 Some(engine)
             }
             Err(err) => {
+                bt_error = Some(err.clone());
                 crate::log_warn!("bittorrent disabled: {err}");
                 None
             }
@@ -576,6 +584,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         download_config.enable,
         bt_engine,
     ));
+    if let Some(err) = bt_error {
+        downloads.set_bt_error(Some(err));
+    }
     // 启动时装载 Tracker 列表（手动 + 订阅合并后的生效列表；之后改走页面 / RPC）
     downloads.replace_trackers(effective_trackers);
 
@@ -686,7 +697,6 @@ async fn run(cli: Cli) -> Result<(), String> {
         .thumbnails
         .apply_limits(media.limit_bytes(), media.max_age_secs());
 
-    let port = state.config.read().await.server.port;
     let base_url = state.config.read().await.server.proxy.base_url.clone();
 
     // 子路径前缀（设计文档 3.1 / 4.2）：解析 base_url / X-Forwarded-Prefix，并在
@@ -726,7 +736,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             });
     }
     // config.toml 热重载（设计文档 3.5）
-    core::config::spawn_watcher(state.clone());
+    core::config::spawn_watcher(state.clone(), tokio::runtime::Handle::current());
     // 缩略图缓存后台淘汰（容量 + 过期天数，设计文档 3.4）
     spawn_media_janitor(state.clone());
     // 媒体索引预建 + 定时增量（v4.8.0）
@@ -735,12 +745,6 @@ async fn run(cli: Cli) -> Result<(), String> {
     spawn_tracker_sync(state.clone());
     // `.asmoday-part` 残留清理：不阻塞启动（设计文档 3.2.6.4）
     spawn_part_cleanup(state.clone());
-
-    // 监听地址：IP 字面量或 `auto`（容器里最常见的写法，见 BindPlan）。
-    // 返回的是**实际**绑上的地址：`::` 在无 IPv6 的环境里会降级成 `0.0.0.0`，
-    // 下面的日志与访问链接必须反映真实情况。
-    let plan = parse_bind_plan(&listen.0)?;
-    let (listener, addr) = bind_listener(plan, port).await?;
 
     crate::log_info!("config file: {}", config_path.display());
     crate::log_info!("data directory: {}", data_dir.display());

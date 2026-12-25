@@ -123,6 +123,10 @@ export interface EngineInfo {
   bt: boolean
   /** 入站 peer 端口；未监听为 null（只在出站模式下） */
   bt_port: number | null
+  /** 最近一次 BT 会话启动/重建失败原因 */
+  bt_error: string | null
+  /** 仍需要重启进程才生效的参数键 */
+  restart_required: string[]
   segments: number
   max_concurrent: number
   roots: EngineRoot[]

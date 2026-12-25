@@ -893,7 +893,11 @@ async function saveSettings() {
     fullConfig.value = next
     // 保存成功即新的基线：否则「刚存的改动」还会被当成未保存
     paramsBaseline.value = JSON.stringify(settings.value)
-    savedNeedsRestart.value = true
+    const baseline = JSON.parse(paramsBaseline.value) as Record<string, unknown>
+    const restartKeys = engine.value?.restart_required ?? []
+    savedNeedsRestart.value = restartKeys.some(
+      (key) => baseline[key] !== (patch as unknown as Record<string, unknown>)[key],
+    )
     showToast(t('downloads.settings.saved'))
     await loadEngine()
   } catch (err) {
@@ -1515,7 +1519,13 @@ onUnmounted(() => {
             </label>
           </div>
 
+          <p v-if="engine?.bt_error" class="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] leading-relaxed fg-danger">
+            {{ t('downloads.settings.btError', { error: engine.bt_error }) }}
+          </p>
           <p class="mt-3 rounded-lg bg-elevated/60 px-3 py-2 text-[11px] leading-relaxed text-muted">
+            {{ t('downloads.settings.btPortLive') }}
+          </p>
+          <p class="mt-2 rounded-lg bg-elevated/60 px-3 py-2 text-[11px] leading-relaxed text-muted">
             {{ t('downloads.settings.restartHint') }}
           </p>
 

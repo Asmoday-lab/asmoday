@@ -1119,21 +1119,8 @@ impl Config {
         if self.server.port == 0 {
             return Err("server.port 必须在 1-65535 之间".to_string());
         }
-        // BT 入站监听在 HTTP listener 之前启动（main 先起 BT session 再 bind server）。
-        // 若 BT 端口范围含 server.port，BT 会先占住它，随后 HTTP 绑定报「端口被占」，
-        // 而用户看 netstat 只会看到一个 Asmoday 自己的进程——典型的自伤型假占用。
-        if let Some(range) = self.download.bt_port_range()
-            && range.contains(&self.server.port)
-        {
-            return Err(format!(
-                "server.port ({}) 落在 BT 入站端口范围 [{}, {}) 内；BT 会话会先于 Web 服务\
-                 监听并占住该端口，导致启动失败。请错开 [download] bt_listen_port_min/max 或\
-                 修改 server.port",
-                self.server.port,
-                range.start,
-                range.end.saturating_sub(1)
-            ));
-        }
+        // HTTP listener 先于 BT 会话绑定，两者端口重叠已不再导致自伤型启动失败；
+        // 重叠只在 safety_issues 里给 WARN（BT 会自动顺延到范围内下一个空闲端口）。
         let host = self.server.host.trim();
         if !host.eq_ignore_ascii_case("auto") && host.parse::<std::net::IpAddr>().is_err() {
             return Err(format!(
@@ -1325,6 +1312,16 @@ impl Config {
                 code: "RESET_PASSWORD_ENV_PRESENT",
             });
         }
+        if self.download.enable
+            && self.download.enable_bt
+            && let Some(range) = self.download.bt_port_range()
+            && range.contains(&self.server.port)
+        {
+            issues.push(SafetyIssue {
+                level: "warn",
+                code: "BT_PORT_OVERLAPS_SERVER",
+            });
+        }
         issues
     }
 
@@ -1364,6 +1361,9 @@ impl Config {
                 }
                 "RESET_PASSWORD_ENV_PRESENT" => {
                     "ASMODAY_RESET_PASSWORD is set: it takes effect on every start, remove it after resetting"
+                }
+                "BT_PORT_OVERLAPS_SERVER" => {
+                    "server.port falls inside [download] bt_listen_port_min/max; BT will skip that port"
                 }
                 other => other,
             };
@@ -1488,8 +1488,8 @@ fn is_content_change(kind: &notify::EventKind) -> bool {
 /// - 500ms 防抖；
 /// - 事件种类过滤 + 内容比对 + 自写盘挂起，三重防死循环；
 /// - 解析/校验失败时保留旧配置并在日志里说明；
-/// - 端口变更仍需重启进程（listener 不会 rebind）。
-pub fn spawn_watcher(state: crate::AppState) {
+/// - HTTP 端口变更仍需重启进程（listener 不会 rebind）；BT 端口走热重建。
+pub fn spawn_watcher(state: crate::AppState, runtime: tokio::runtime::Handle) {
     let target = state.config_path.clone();
     let Some(dir) = target.parent().map(|p| p.to_path_buf()) else {
         return;
@@ -1570,7 +1570,7 @@ pub fn spawn_watcher(state: crate::AppState) {
                     last_applied = Some(raw);
                     continue;
                 }
-                if apply_text(&state, &raw) {
+                if apply_text(&state, &raw, &runtime) {
                     last_applied = Some(raw);
                     // 日志节流：1 秒内最多一条，避免事件风暴刷屏
                     let due = last_log
@@ -1590,7 +1590,7 @@ pub fn spawn_watcher(state: crate::AppState) {
 }
 
 /// 解析并应用一份配置文本。返回 `true` 表示已生效。
-fn apply_text(state: &crate::AppState, raw: &str) -> bool {
+fn apply_text(state: &crate::AppState, raw: &str, runtime: &tokio::runtime::Handle) -> bool {
     let config = match toml::from_str::<Config>(raw) {
         Ok(config) => config,
         Err(err) => {
@@ -1609,6 +1609,15 @@ fn apply_text(state: &crate::AppState, raw: &str) -> bool {
     let mut config = config;
     apply_side_effects(state, &previous, &mut config);
     *state.config.blocking_write() = config;
+    // BT 会话重建是异步的，放到 tokio runtime 上执行，不阻塞 watcher 线程
+    if bt_runtime_changed(&previous, &config) {
+        let state = state.clone();
+        runtime.spawn(async move {
+            if let Err(err) = apply_bt_runtime(&state, &previous, &config).await {
+                crate::log_warn!("BT hot reload failed: {err}");
+            }
+        });
+    }
     true
 }
 
@@ -1634,6 +1643,41 @@ pub fn apply_side_effects(state: &crate::AppState, previous: &Config, next: &mut
     if previous.system.mounts != next.system.mounts {
         on_mounts_changed(state);
     }
+}
+
+/// BT 运行时参数是否变了（这几项支持热重建，无需重启进程）。
+pub fn bt_runtime_changed(previous: &Config, next: &Config) -> bool {
+    previous.download.enable != next.download.enable
+        || previous.download.enable_bt != next.download.enable_bt
+        || previous.download.bt_listen_port_min != next.download.bt_listen_port_min
+        || previous.download.bt_listen_port_max != next.download.bt_listen_port_max
+        || previous.download.bt_disable_dht != next.download.bt_disable_dht
+}
+
+/// 热重建 BT 会话：任何写入 `[download]` 运行时参数的路径都要调它。
+pub async fn apply_bt_runtime(
+    state: &crate::AppState,
+    previous: &Config,
+    next: &Config,
+) -> Result<Option<u16>, String> {
+    if !bt_runtime_changed(previous, next) {
+        return Ok(state.downloads.bt_listen_port());
+    }
+    let enabled = next.download.enable && next.download.enable_bt;
+    let port = state
+        .downloads
+        .restart_bt(
+            &state.data_dir,
+            next.download.bt_port_range(),
+            next.download.bt_disable_dht,
+            enabled,
+        )
+        .await?;
+    match port {
+        Some(port) => crate::log_info!("bittorrent listening on tcp/{port}"),
+        None => crate::log_info!("bittorrent outbound peers only / disabled"),
+    }
+    Ok(port)
 }
 
 /// 挂载点换了是一等事件（v4.9.2）：
@@ -1935,39 +1979,40 @@ max_sessions = 10
     }
 
     #[test]
-    fn server_port_must_not_overlap_bt_listen_range() {
-        // 默认端口 4242 与默认 BT 范围 6881..6999 不重叠，必须放行
-        assert!(Config::default().validate().is_ok());
+    fn server_port_overlapping_bt_range_is_warned_not_rejected() {
+        // HTTP 先绑定，端口重叠不再拒绝启动，只出安全告警
+        let mut overlap = Config::default();
+        overlap.server.port = 6881;
+        assert!(overlap.validate().is_ok());
+        assert!(overlap
+            .safety_issues()
+            .iter()
+            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
 
-        // server.port 落在 BT 范围内 → 拒绝（BT 先启动会自占端口）
-        let mut bad = Config::default();
-        bad.server.port = 6881;
-        let err = bad.validate().unwrap_err();
-        assert!(err.contains("BT 入站端口范围"), "{err}");
-
-        // 上边界也要拦住
+        // 上边界同样包含在范围内
         let mut upper = Config::default();
         upper.server.port = 6999;
-        assert!(upper.validate().unwrap_err().contains("BT 入站端口范围"));
+        assert!(upper
+            .safety_issues()
+            .iter()
+            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
 
-        // 紧邻范围之外放行
+        // 紧邻范围之外不放告警
         let mut ok = Config::default();
         ok.server.port = 7000;
-        assert!(ok.validate().is_ok());
+        assert!(!ok
+            .safety_issues()
+            .iter()
+            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
 
-        // 自定义 BT 范围与 server.port 重叠同样拒绝
-        let mut custom = Config::default();
-        custom.server.port = 4242;
-        custom.download.bt_listen_port_min = 4240;
-        custom.download.bt_listen_port_max = 4250;
-        assert!(custom.validate().unwrap_err().contains("BT 入站端口范围"));
-
-        // BT 入站关闭（0..0）时不校验
+        // BT 入站关闭（0..0）不告警
         let mut off = Config::default();
-        off.server.port = 4242;
         off.download.bt_listen_port_min = 0;
         off.download.bt_listen_port_max = 0;
-        assert!(off.validate().is_ok());
+        assert!(!off
+            .safety_issues()
+            .iter()
+            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
     }
 
     #[cfg(windows)]

@@ -793,8 +793,11 @@ pub struct DownloadManager {
     max_concurrent_count: usize,
     tasks: Mutex<TaskMap>,
     events: broadcast::Sender<(String, Event)>,
-    /// BitTorrent 后端（`[download].enable_bt=false` 时为 None）
-    bt: Option<Arc<BtEngine>>,
+    /// BitTorrent 后端；放进 RwLock 是为了 port 变更时原地重建会话，
+    /// 不必重启整个进程。`[download].enable_bt=false` 时为 None。
+    bt: Arc<RwLock<Option<Arc<BtEngine>>>>,
+    /// 最近一次 BT 会话启动/重建失败原因（页面展示，避免静默降级）
+    bt_error: Arc<RwLock<Option<String>>>,
 }
 
 /// 协议层错误（JSON-RPC fault）
@@ -853,18 +856,82 @@ impl DownloadManager {
             max_concurrent_count,
             tasks: Mutex::new(TaskMap::default()),
             events,
-            bt,
+            bt: Arc::new(RwLock::new(bt)),
+            bt_error: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    fn bt_handle(&self) -> Option<Arc<BtEngine>> {
+        self.bt.read().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn set_bt_error(&self, error: Option<String>) {
+        if let Ok(mut slot) = self.bt_error.write() {
+            *slot = error;
+        }
+    }
+
+    pub fn bt_error(&self) -> Option<String> {
+        self.bt_error.read().ok().and_then(|slot| slot.clone())
+    }
+
+    /// 按新配置重建 BT 会话（端口 / enable_bt / DHT 改动热生效，无需重启进程）。
+    ///
+    /// 有未结束的 BT 任务时拒绝：旧 Session 一丢，任务持有的 `ManagedTorrent`
+    /// 句柄就全失效了，不如明确要求先清空任务再切换端口。
+    pub async fn restart_bt(
+        &self,
+        data_dir: &Path,
+        ports: Option<std::ops::Range<u16>>,
+        disable_dht: bool,
+        enabled: bool,
+    ) -> Result<Option<u16>, String> {
+        {
+            let map = self.tasks.lock().await;
+            let active_bt = map.tasks.values().any(|handle| {
+                handle
+                    .state
+                    .try_lock()
+                    .is_ok_and(|state| state.kind == TaskKind::Torrent && state.bt.is_some())
+            });
+            if active_bt {
+                let err = "有正在运行或做种的 BT 任务，请先移除这些任务再切换端口".to_string();
+                self.set_bt_error(Some(err.clone()));
+                return Err(err);
+            }
+        }
+        // 先卸旧会话，避免新会话绑同一个端口时被自己占住
+        if let Ok(mut slot) = self.bt.write() {
+            *slot = None;
+        }
+        if !enabled {
+            self.set_bt_error(None);
+            return Ok(None);
+        }
+        match BtEngine::start(data_dir.to_path_buf(), data_dir, ports, disable_dht).await {
+            Ok(engine) => {
+                let port = engine.listen_port();
+                if let Ok(mut slot) = self.bt.write() {
+                    *slot = Some(engine);
+                }
+                self.set_bt_error(None);
+                Ok(port)
+            }
+            Err(err) => {
+                self.set_bt_error(Some(err.clone()));
+                Err(err)
+            }
         }
     }
 
     /// BT 后端是否可用（配置开关 + 会话是否起来）
     pub fn bt_enabled(&self) -> bool {
-        self.enabled && self.bt.is_some()
+        self.enabled && self.bt_handle().is_some()
     }
 
     /// 入站 peer 监听端口（未监听时为 None），启动日志用
     pub fn bt_listen_port(&self) -> Option<u16> {
-        self.bt.as_ref().and_then(|bt| bt.listen_port())
+        self.bt_handle().and_then(|bt| bt.listen_port())
     }
 
     /// 订阅任务事件（WS 通知通道）
@@ -1291,7 +1358,7 @@ impl DownloadManager {
             // BT：交给 librqbit 暂停（它会停掉 peer 连接但保留校验状态），
             // 监控协程不退出 —— 用户随时可能 unpause。
             (true, Some(torrent)) => {
-                if let Some(bt) = &self.bt {
+                if let Some(bt) = self.bt_handle() {
                     let _ = bt.pause(&torrent).await;
                 }
             }
@@ -1332,7 +1399,7 @@ impl DownloadManager {
         };
         if is_bt {
             if let Some(torrent) = bt_torrent
-                && let Some(bt) = &self.bt
+                && let Some(bt) = self.bt_handle()
             {
                 bt.unpause(&torrent)
                     .await
@@ -1370,7 +1437,7 @@ impl DownloadManager {
         if is_bt {
             // 句柄可能还没就绪（元信息解析中）：协程返回时会看到 Removed 自行清理
             if let Some(torrent) = bt_torrent
-                && let Some(bt) = &self.bt
+                && let Some(bt) = self.bt_handle()
             {
                 bt.remove(&torrent).await;
             }
@@ -1401,7 +1468,7 @@ impl DownloadManager {
         // 锁外释放 BT 会话：已完成的任务仍在做种，不清掉会一直传数据
         for handle in handles {
             let bt_handle = handle.state.lock().await.bt.clone();
-            if let (Some(torrent), Some(engine)) = (bt_handle, &self.bt) {
+            if let (Some(torrent), Some(engine)) = (bt_handle, self.bt_handle()) {
                 engine.remove(&torrent).await;
             }
         }
@@ -1430,7 +1497,7 @@ impl DownloadManager {
             handle
         };
         let bt_handle = handle.state.lock().await.bt.clone();
-        if let (Some(torrent), Some(engine)) = (bt_handle, &self.bt) {
+        if let (Some(torrent), Some(engine)) = (bt_handle, self.bt_handle()) {
             engine.remove(&torrent).await;
         }
         Ok(gid.to_string())
@@ -1751,7 +1818,7 @@ impl DownloadManager {
             "split": format!("{}", self.segments),
             "user-agent": "aria2/1.37.0",
         });
-        if self.bt.is_some()
+        if self.bt_handle().is_some()
             && let Some(map) = options.as_object_mut()
         {
             map.insert("enable-dht".into(), json!("true"));

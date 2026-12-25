@@ -129,6 +129,7 @@ pub async fn engine(State(state): State<AppState>, _admin: AdminUser) -> Respons
         "enabled": manager.enabled(),
         "bt": manager.bt_enabled(),
         "bt_port": manager.bt_listen_port(),
+        "bt_error": manager.bt_error(),
         "segments": manager.segments,
         "max_concurrent": manager.max_concurrent(),
         "roots": roots,
@@ -139,9 +140,9 @@ pub async fn engine(State(state): State<AppState>, _admin: AdminUser) -> Respons
         "tracker_sync": tracker_sync_json(&state),
         "rpc_path": "/jsonrpc",
         // 以下各项是启动时快照，改配置必须重启（页面据此打「重启生效」标记）。
-        // `roots` 不在其中：它走 POST /api/downloads/roots 热替换（v4.9.37）。
-        "restart_required": ["enable", "segments", "max_concurrent", "enable_bt",
-                             "bt_listen_port_min", "bt_listen_port_max", "bt_disable_dht"],
+        // `roots` 与 BT 运行时参数不在其中：前者走 POST /api/downloads/roots 热替换
+        // （v4.9.37），后者由配置写入路径原地重建 BT 会话，无需重启进程。
+        "restart_required": ["enable", "segments", "max_concurrent"],
         "rpc_secret": if manager.enabled() {
             manager.secret()
         } else {
