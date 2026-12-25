@@ -863,7 +863,7 @@ onBeforeUnmount(() => {
       <div
         v-if="total > 1"
         ref="stripEl"
-        class="lightbox-strip absolute inset-x-0 z-30 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3 pt-3 pb-3 transition-all duration-300"
+        class="lightbox-strip scrollbar-none absolute inset-x-0 z-30 flex items-center gap-1.5 overflow-x-auto overflow-y-hidden px-3 pt-3 pb-3 transition-all duration-300"
         :class="[
           chrome ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0',
           item.kind === 'video'

@@ -1015,7 +1015,7 @@ onBeforeUnmount(() => {
       <!-- 分区导航（v4.4.11 重排）：桌面左侧竖排常驻，移动端横向滑动 -->
       <nav class="mb-5 md:sticky md:top-8 md:mb-0 md:w-44 md:shrink-0">
         <div
-          class="flex gap-1.5 overflow-x-auto pb-1 md:flex-col md:gap-1 md:overflow-visible md:pb-0"
+          class="scrollbar-none flex gap-1.5 overflow-x-auto pb-1 md:flex-col md:gap-1 md:overflow-visible md:pb-0"
         >
           <button
             v-for="item in tabs"

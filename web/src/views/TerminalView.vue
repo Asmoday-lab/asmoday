@@ -275,7 +275,7 @@ const statusTone: Record<TerminalStatus, string> = {
       class="flex min-h-12 shrink-0 items-center gap-1 border-b border-line bg-panel px-2 md:h-10 md:min-h-0"
       style="padding-top: env(safe-area-inset-top, 0px)"
     >
-      <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div class="scrollbar-none flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <button
           v-for="tab in tabs"
           :key="tab.id"

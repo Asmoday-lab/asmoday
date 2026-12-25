@@ -1043,11 +1043,13 @@ onUnmounted(() => {
       </div>
 
       <template v-else>
-        <div class="mt-5 flex items-center gap-1 overflow-x-auto border-b border-line">
+        <!-- 标签行不做横向滚动：手机四等分自适应宽度，桌面按内容宽；不再用 -mb-px 压边
+             （负外边距会溢出 1px，让 overflow 容器冒出滚动条） -->
+        <div class="mt-5 flex items-stretch gap-1 border-b border-line">
           <button
             v-for="item in TABS"
             :key="item"
-            class="relative -mb-px flex min-h-11 shrink-0 items-center border-b-2 px-4 py-2.5 text-sm transition-colors md:min-h-0 md:px-3 md:py-2 md:text-xs"
+            class="flex min-h-11 flex-1 basis-0 items-center justify-center gap-1 border-b-2 px-1 py-2.5 text-center text-[13px] whitespace-nowrap transition-colors md:min-h-0 md:flex-initial md:basis-auto md:px-3 md:py-2 md:text-xs"
             :class="
               tab === item
                 ? 'border-accent font-medium text-ink'
@@ -1056,11 +1058,12 @@ onUnmounted(() => {
             @click="tab = item"
           >
             {{ t(`downloads.tabs.${item}`) }}
-            <span class="ml-1 text-[11px] text-muted">{{ groups[item].length }}</span>
+            <span class="text-[11px] text-muted tabular-nums">{{ groups[item].length }}</span>
           </button>
+        </div>
+        <div v-if="tab === 'done' && groups.done.length" class="mt-2 flex justify-end">
           <button
-            v-if="tab === 'done' && groups.done.length"
-            class="ml-auto grid min-h-11 shrink-0 place-items-center rounded-md px-3 text-xs text-muted transition-colors active:bg-elevated md:mb-1 md:min-h-0 md:px-2 md:py-1 md:text-[11px]"
+            class="grid min-h-11 place-items-center rounded-md px-3 text-xs text-muted transition-colors active:bg-elevated md:min-h-0 md:px-2 md:py-1 md:text-[11px]"
             @click="purgeStopped"
           >
             {{ t('downloads.clearDone') }}

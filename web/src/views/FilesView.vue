@@ -3045,7 +3045,7 @@ onBeforeUnmount(() => {
 
                 <!-- 路径用「/」分段而不是 chevron：与顶栏「页面 > 子页」的层级箭头区分开，
                      一眼能看出这里是文件路径，不是又一套面包屑 -->
-                <div class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[13px]">
+                <div class="scrollbar-none flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[13px]">
                   <button
                     class="touch-target grid size-10 shrink-0 place-items-center rounded-lg text-muted transition-colors active:bg-elevated md:size-8 md:hover:bg-elevated md:hover:text-ink"
                     :title="t('files.toolbar.home')"
@@ -3121,7 +3121,7 @@ onBeforeUnmount(() => {
 
               <!-- 动作区：与导航之间隔着竖线与 12px 空白，手滑也点不到 -->
               <div
-                class="order-2 hidden w-full items-center gap-3 overflow-x-auto border-t border-line/60 px-1.5 py-1.5 md:flex md:w-auto md:shrink-0 md:gap-4 md:border-t-0 md:border-l md:border-line md:py-0 md:pl-3"
+                class="scrollbar-none order-2 hidden w-full items-center gap-3 overflow-x-auto border-t border-line/60 px-1.5 py-1.5 md:flex md:w-auto md:shrink-0 md:gap-4 md:border-t-0 md:border-l md:border-line md:py-0 md:pl-3"
               >
                 <!-- 目录动作：新建（3.2 工具栏 / 3.2.6.1）、上传、刷新 -->
                 <div class="flex shrink-0 items-center gap-2">

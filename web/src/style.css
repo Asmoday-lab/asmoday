@@ -784,6 +784,15 @@ body {
   }
 }
 
+/* 横向滚动的标签/缩略图条：隐藏滚动条（仍可滑动 / 触控板滚动），避免 Windows 常驻滚动条占位 */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* 小图标按钮的透明命中区补偿：视觉可保持 24–32px，可点范围外扩 9px（≈44px） */
 .hit-slop::before {
   content: '';
