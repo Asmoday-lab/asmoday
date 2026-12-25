@@ -535,6 +535,22 @@ function exitSelect() {
   selection.value = []
 }
 
+/** 当前列表是否全选（手机多选栏的「全选 / 取消全选」） */
+const allSelected = computed(
+  () => displayEntries.value.length > 0 && selection.value.length >= displayEntries.value.length,
+)
+function toggleSelectAll() {
+  if (allSelected.value) selection.value = []
+  else selection.value = displayEntries.value.map((entry) => entry.path)
+}
+
+// 手机进多选时：底部只留多选栏，音乐条与上传面板自动让位（CSS 见 style.css）
+watch(
+  selectMode,
+  (active) => document.documentElement.classList.toggle('selecting-files', active),
+)
+onBeforeUnmount(() => document.documentElement.classList.remove('selecting-files'))
+
 function isSelected(path: string) {
   return selection.value.includes(path)
 }
@@ -733,9 +749,12 @@ const loading = ref(true)
  * 布局层不再整块预留高度（否则底栏离开窗口底边）。这里给滚动区补等同的底部空间，
  * 最后一行才能滚到播放条上方（详见 lib/player-layout.ts）。
  */
-const clearance = computed(() =>
-  currentTrack.value ? playerClearance(player.state.barStyle) : '',
-)
+const clearance = computed(() => {
+  // 手机端右下角有上传 FAB：滚动区底部留出 FAB 的高度，最后一行才不会被压住
+  const parts = ['pb-24 md:pb-0']
+  if (currentTrack.value) parts.unshift(playerClearance(player.state.barStyle))
+  return parts.join(' ').trim()
+})
 
 /**
  * 骨架延后 180ms 再出现（v4.6.8）：目录扫描常常 100ms 内就回来，立刻画骨架只会
@@ -763,7 +782,15 @@ type ViewMode = 'list' | 'grid' | 'gallery'
 const VIEW_ORDER: readonly ViewMode[] = ['list', 'grid', 'gallery']
 const VIEW_NEXT_ICON: Record<ViewMode, IconName> = { list: 'grid', grid: 'image', gallery: 'rows' }
 const savedView = localStorage.getItem('asmoday.files.view') as ViewMode | null
-const viewMode = ref<ViewMode>(savedView === 'list' || savedView === 'gallery' ? savedView : 'grid')
+// 手机默认列表视图（一行一目标、信息完整、点击热区整行）；桌面仍默认网格
+const narrowWindow = window.matchMedia?.('(max-width: 767.98px)').matches ?? false
+const viewMode = ref<ViewMode>(
+  savedView === 'list' || savedView === 'grid' || savedView === 'gallery'
+    ? savedView
+    : narrowWindow
+      ? 'list'
+      : 'grid',
+)
 const nextView = computed<ViewMode>(
   () => VIEW_ORDER[(VIEW_ORDER.indexOf(viewMode.value) + 1) % VIEW_ORDER.length],
 )
@@ -771,6 +798,24 @@ function cycleView() {
   viewMode.value = nextView.value
   localStorage.setItem('asmoday.files.view', viewMode.value)
 }
+const VIEW_MODE_ICON: Record<ViewMode, IconName> = {
+  list: 'rows',
+  grid: 'grid',
+  gallery: 'gallery',
+}
+/** 移动端底部面板直接选视图（不用逐个循环猜下一步） */
+function setViewMode(mode: ViewMode) {
+  viewMode.value = mode
+  localStorage.setItem('asmoday.files.view', mode)
+  mobileSheetOpen.value = false
+}
+/** 移动端主操作：上传 FAB 浮在底部拇指区，随播放条/底部 Tab 自动上移 */
+const mobileFabStyle = computed(() => ({
+  // 文件页底部有统计条（36px）：FAB 抬到统计条上方；播放条出现时再让出播放条高度
+  bottom: currentTrack.value
+    ? 'calc(var(--tabbar-h) + 9rem)'
+    : 'calc(var(--tabbar-h) + 3.5rem)',
+}))
 // 清理废弃的网格尺寸独立键（v2026.12.x 短暂存在的三按钮方案）
 localStorage.removeItem('asmoday.files.gridSize')
 
@@ -882,8 +927,50 @@ async function applySort(key: SortKey) {
 /** 触屏设备没有双击语义，单击即打开 */
 const coarsePointer = window.matchMedia?.('(hover: none)').matches ?? false
 /** 窄屏（手机）：工具栏放不下搜索框，改成一个可展开的搜索行 + 「…」动作面板 */
-const isMobile = useMediaQuery('(max-width: 639.98px)')
+const isMobile = useMediaQuery('(max-width: 767.98px)')
 const mobileSearchOpen = ref(false)
+/** 手机端右上「⋯」菜单：锚定在按钮下方展开（触发器在右上角 → 菜单也从右上角出来） */
+const mobileSheetOpen = ref(false)
+const mobileMoreBtn = ref<HTMLElement | null>(null)
+const mobileMenuStyle = ref<Record<string, string>>({})
+
+/** 按触发按钮的实际位置摆放下拉面板：右边缘对齐按钮，顶边贴在按钮下方 */
+function placeMobileMenu() {
+  const rect = mobileMoreBtn.value?.getBoundingClientRect()
+  if (!rect) return
+  const gutter = 8
+  mobileMenuStyle.value = {
+    top: `${Math.round(rect.bottom + 6)}px`,
+    right: `${Math.max(gutter, Math.round(window.innerWidth - rect.right))}px`,
+    maxHeight: `${Math.max(200, Math.round(window.innerHeight - rect.bottom - 30))}px`,
+  }
+}
+
+function toggleMobileMenu() {
+  if (mobileSheetOpen.value) {
+    mobileSheetOpen.value = false
+    return
+  }
+  // 先算好位置再显示，避免第一帧落到左上角
+  placeMobileMenu()
+  mobileSheetOpen.value = true
+}
+
+/** 旋屏 / 改窗口大小：桌面菜单按旧坐标收掉，手机下拉重新贴回按钮 */
+function onWindowResizeForMenus() {
+  closeToolbarMenus()
+  if (!mobileSheetOpen.value) return
+  if (window.matchMedia?.('(min-width: 768px)').matches) {
+    mobileSheetOpen.value = false
+    return
+  }
+  placeMobileMenu()
+}
+/** 手机端右下角「＋」面板：上传 / 新建文件夹 / 新建文件 */
+const quickSheetOpen = ref(false)
+const mobileSheetTitle = computed(
+  () => crumbs.value[crumbs.value.length - 1]?.label || t(String(route.meta.title)),
+)
 const mobileSearchInput = ref<HTMLInputElement | null>(null)
 
 function toggleMobileSearch() {
@@ -899,6 +986,20 @@ function toggleMobileSearch() {
 function openSheet(entry: EntryInfo) {
   menu.value = { x: 0, y: 0, entry }
   selected.value = entry.path
+}
+
+/** 底部面板里进入多选：不必先猜「长按」也能选文件 */
+function startSelectMode() {
+  selection.value = []
+  selectMode.value = true
+  mobileSheetOpen.value = false
+}
+
+/** 手机「＋」面板：上传 / 新建文件夹 / 新建文件 */
+function runQuickAction(action: 'upload' | 'dir' | 'file') {
+  quickSheetOpen.value = false
+  if (action === 'upload') pickFiles()
+  else openCreateDialog(action)
 }
 
 // ---------------- 搜索 ----------------
@@ -2115,6 +2216,8 @@ useScrollLock(
     Boolean(
       shareTarget.value ||
         editor.value ||
+        mobileSheetOpen.value ||
+        quickSheetOpen.value ||
         preview.value ||
         createDialog.value ||
         bulkDownloadConfirm.value ||
@@ -2198,7 +2301,9 @@ function typingInField(target: EventTarget | null): boolean {
 /** 任一弹层打开时不接管全局键（Esc 除外，留给弹层自己的 @keydown.esc） */
 function anyOverlayOpen(): boolean {
   return Boolean(
-    menu.value ||
+    quickSheetOpen.value ||
+      mobileSheetOpen.value ||
+      menu.value ||
       blankMenu.value ||
       createDialog.value ||
       bulkDownloadConfirm.value ||
@@ -2211,6 +2316,14 @@ function anyOverlayOpen(): boolean {
 
 /** Esc 的关闭顺序：先关最上面那层，再退多选，最后取消高亮 */
 function closeTopLayer(): boolean {
+  if (quickSheetOpen.value) {
+    quickSheetOpen.value = false
+    return true
+  }
+  if (mobileSheetOpen.value) {
+    mobileSheetOpen.value = false
+    return true
+  }
   if (closePrompt.value) {
     answerClose('cancel')
     return true
@@ -2480,7 +2593,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   // fixed 菜单靠坐标定位，滚动/缩放之后必然对不上，直接收起
   window.addEventListener('scroll', closeToolbarMenus, true)
-  window.addEventListener('resize', closeToolbarMenus)
+  window.addEventListener('resize', onWindowResizeForMenus)
 })
 
 onBeforeUnmount(() => {
@@ -2494,7 +2607,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('scroll', closeToolbarMenus, true)
-  window.removeEventListener('resize', closeToolbarMenus)
+  window.removeEventListener('resize', onWindowResizeForMenus)
   inflight?.abort()
   inflight = null
 })
@@ -2502,7 +2615,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
-    class="relative flex h-full min-h-0 overflow-hidden"
+    class="mobile-tappable relative flex h-full min-h-0 overflow-hidden"
     @dragover.prevent="onRootDragOver"
     @dragleave.prevent="dragging = false"
     @drop.prevent="onDrop"
@@ -2532,7 +2645,7 @@ onBeforeUnmount(() => {
       <div
         v-if="editor"
         ref="editorShell"
-        class="fixed inset-0 z-[70] flex flex-col bg-canvas text-ink"
+        class="mobile-tappable fixed inset-0 z-[70] flex flex-col bg-canvas text-ink"
         :style="editorKbInset ? { paddingBottom: `${editorKbInset}px` } : undefined"
         data-testid="editor-fullscreen"
       >
@@ -2810,7 +2923,10 @@ onBeforeUnmount(() => {
     <div v-else class="flex min-w-0 flex-1 flex-col">
       <!-- 挂载点入口（设计文档 3.2：极简无树，主区域平铺所有挂载点） -->
       <template v-if="!currentPath">
-        <header class="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+        <header
+          class="flex min-h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3"
+          style="padding-top: env(safe-area-inset-top, 0px)"
+        >
           <span class="text-[14px] font-medium text-ink">{{ t('files.roots.title') }}</span>
           <span
             v-if="rootsImplicit"
@@ -2820,7 +2936,7 @@ onBeforeUnmount(() => {
             {{ t('files.roots.implicit') }}
           </span>
           <button
-            class="ml-auto grid size-7 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+            class="touch-target -mr-2 ml-auto grid size-10 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:mr-0 md:size-7"
             :title="t('files.roots.refresh')"
             data-testid="roots-refresh"
             @click="boot"
@@ -2832,11 +2948,11 @@ onBeforeUnmount(() => {
         <div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
           <div
             v-if="loading"
-            class="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
+            class="flex flex-col gap-2 md:grid md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] md:gap-3"
           >
             <div v-if="!loadingSkeleton" class="col-span-full h-24" />
             <template v-else>
-              <div v-for="i in 4" :key="i" class="skeleton h-24 rounded-xl" />
+              <div v-for="i in 4" :key="i" class="skeleton h-16 rounded-xl md:h-24" />
             </template>
           </div>
 
@@ -2866,12 +2982,12 @@ onBeforeUnmount(() => {
 
           <div
             v-else
-            class="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-3 md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))]"
+            class="flex flex-col gap-2 md:grid md:grid-cols-[repeat(auto-fill,minmax(200px,1fr))] md:gap-3"
           >
             <button
               v-for="root in roots"
               :key="root.path"
-              class="glass-card flex items-start gap-3 rounded-xl p-4 text-left"
+              class="glass-card flex min-h-16 items-center gap-3 rounded-xl p-3 text-left active:scale-[0.99] md:items-start md:p-4"
               :class="root.online ? '' : 'opacity-60'"
               :title="root.online ? t('files.roots.enter') : t('files.roots.unavailable')"
               :data-root="root.name"
@@ -2881,7 +2997,7 @@ onBeforeUnmount(() => {
                 <AppIcon name="folder" :size="18" />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="block truncate text-sm font-medium text-ink">{{ root.name }}</span>
+                <span class="block truncate text-[15px] font-medium text-ink md:text-sm">{{ root.name }}</span>
                 <span class="mt-0.5 flex items-center gap-1.5">
                   <span
                     v-if="root.readonly"
@@ -2895,7 +3011,7 @@ onBeforeUnmount(() => {
                   </span>
                 </span>
               </span>
-              <AppIcon name="arrowRight" :size="14" class="mt-1 shrink-0 text-muted" />
+              <AppIcon name="arrowRight" :size="16" class="shrink-0 text-muted md:mt-1 md:size-[14px]" />
             </button>
           </div>
         </div>
@@ -2909,10 +3025,11 @@ onBeforeUnmount(() => {
               在下），触屏也不会跨区误触。 -->
             <header
               class="flex shrink-0 flex-col border-b border-line bg-panel md:h-12 md:flex-row md:items-center md:px-3"
+              style="padding-top: env(safe-area-inset-top, 0px)"
             >
               <!-- 导航区：只放导航，点击目标不再和动作按钮相邻 -->
               <nav
-                class="order-1 flex min-w-0 items-center gap-1 px-1.5 py-1 md:flex-1 md:px-0 md:py-0 md:pr-3"
+                class="order-1 flex min-w-0 items-center gap-1 px-2 py-1.5 md:flex-1 md:px-0 md:py-0 md:pr-3"
                 data-testid="breadcrumb"
               >
                 <button
@@ -2922,7 +3039,7 @@ onBeforeUnmount(() => {
                   data-testid="toolbar-up"
                   @click="goUp"
                 >
-                  <AppIcon name="arrowLeft" :size="15" />
+                  <AppIcon name="chevronLeft" :size="20" class="md:size-[15px]" />
                 </button>
                 <span class="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
 
@@ -2930,7 +3047,7 @@ onBeforeUnmount(() => {
                      一眼能看出这里是文件路径，不是又一套面包屑 -->
                 <div class="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[13px]">
                   <button
-                    class="grid size-8 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink"
+                    class="touch-target grid size-10 shrink-0 place-items-center rounded-lg text-muted transition-colors active:bg-elevated md:size-8 md:hover:bg-elevated md:hover:text-ink"
                     :title="t('files.toolbar.home')"
                     data-testid="breadcrumb-home"
                     @click="goHome"
@@ -2948,14 +3065,14 @@ onBeforeUnmount(() => {
                     <!-- 当前目录不可点：以前点它等于原地刷新一次，是最常见的误触 -->
                     <span
                       v-if="index === crumbs.length - 1"
-                      class="max-w-[200px] shrink-0 truncate rounded-lg px-1.5 py-1 font-medium text-ink"
+                      class="max-w-[200px] shrink-0 truncate rounded-lg px-1.5 py-2 text-[15px] font-semibold text-ink md:py-1 md:text-[13px] md:font-medium"
                       :title="crumb.label"
                       data-testid="breadcrumb-current"
                       >{{ crumb.label }}</span
                     >
                     <button
                       v-else
-                      class="max-w-[160px] shrink-0 truncate rounded-lg px-1.5 py-1 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                      class="max-w-[160px] shrink-0 truncate rounded-lg px-1.5 py-2 text-muted transition-colors active:bg-elevated md:py-1 md:hover:bg-elevated md:hover:text-ink"
                       :title="crumb.label"
                       @click="open(crumb.path, 1, { push: true })"
                     >
@@ -2963,6 +3080,32 @@ onBeforeUnmount(() => {
                     </button>
                   </template>
                 </div>
+
+                <!-- 移动端：搜索 + 更多（排序 / 视图 / 多选 / 刷新等收进底部面板） -->
+                <button
+                  type="button"
+                  class="touch-target grid size-10 shrink-0 place-items-center rounded-lg transition-colors active:bg-elevated md:hidden"
+                  :class="mobileSearchOpen ? 'bg-accent-soft text-accent' : 'text-muted'"
+                  :aria-label="t('files.toolbar.search')"
+                  :aria-expanded="mobileSearchOpen"
+                  data-testid="mobile-search-toggle"
+                  @click="toggleMobileSearch"
+                >
+                  <AppIcon name="search" :size="19" />
+                </button>
+                <button
+                  ref="mobileMoreBtn"
+                  type="button"
+                  class="touch-target grid size-10 shrink-0 place-items-center rounded-lg text-muted transition-colors active:bg-elevated md:hidden"
+                  :class="mobileSheetOpen ? 'bg-elevated text-ink' : ''"
+                  :aria-label="t('files.menu.more')"
+                  :aria-expanded="mobileSheetOpen"
+                  aria-haspopup="menu"
+                  data-testid="mobile-files-more"
+                  @click="toggleMobileMenu"
+                >
+                  <AppIcon name="more" :size="18" />
+                </button>
 
                 <!-- 只读挂载点：全部变更入口置灰并带 Tooltip（设计文档 8.4 第 7 条） -->
                 <span
@@ -2978,7 +3121,7 @@ onBeforeUnmount(() => {
 
               <!-- 动作区：与导航之间隔着竖线与 12px 空白，手滑也点不到 -->
               <div
-                class="order-2 flex w-full items-center gap-3 overflow-x-auto border-t border-line/60 px-1.5 py-1.5 md:w-auto md:shrink-0 md:gap-4 md:border-t-0 md:border-l md:border-line md:py-0 md:pl-3"
+                class="order-2 hidden w-full items-center gap-3 overflow-x-auto border-t border-line/60 px-1.5 py-1.5 md:flex md:w-auto md:shrink-0 md:gap-4 md:border-t-0 md:border-l md:border-line md:py-0 md:pl-3"
               >
                 <!-- 目录动作：新建（3.2 工具栏 / 3.2.6.1）、上传、刷新 -->
                 <div class="flex shrink-0 items-center gap-2">
@@ -3084,18 +3227,6 @@ onBeforeUnmount(() => {
                     </button>
                   </div>
 
-                  <!-- 窄屏没有常驻搜索框：一个按钮展开第二行，手机也能搜（设计文档 8.6） -->
-                  <button
-                    class="touch-target grid size-8 shrink-0 place-items-center rounded-lg transition-colors hover:bg-elevated sm:hidden"
-                    :class="mobileSearchOpen ? 'bg-accent-soft text-accent' : 'text-muted hover:text-ink'"
-                    :title="t('files.toolbar.search')"
-                    data-testid="mobile-search-toggle"
-                    :aria-expanded="mobileSearchOpen"
-                    @click="toggleMobileSearch"
-                  >
-                    <AppIcon name="search" :size="15" />
-                  </button>
-
                   <!-- 排序（设计文档 v2.7.0 3.2.1：名称/修改时间/大小 + 升降序，状态持久化） -->
                   <div class="relative shrink-0">
                     <button
@@ -3178,7 +3309,7 @@ onBeforeUnmount(() => {
       <!-- 窄屏搜索行：与工具栏分两行，输入框才够宽（不抢面包屑的位置） -->
       <div
         v-if="mobileSearchOpen"
-        class="flex shrink-0 items-center gap-1.5 border-b border-line bg-panel px-2 py-1.5 sm:hidden"
+        class="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-2 py-2 md:hidden"
         data-testid="mobile-search-row"
       >
         <div class="relative min-w-0 flex-1">
@@ -3195,13 +3326,17 @@ onBeforeUnmount(() => {
                   ? t('files.toolbar.searchPlaceholderDeep')
                   : t('files.toolbar.searchPlaceholder')
             "
-            class="h-9 w-full rounded-lg border border-line bg-elevated pl-9 pr-8 text-[13px] text-ink outline-none focus:border-accent"
+            class="h-11 w-full rounded-lg border border-line bg-elevated pl-9 pr-10 text-ink outline-none focus:border-accent"
             enterkeyhint="search"
+            inputmode="search"
+            autocapitalize="none"
+            autocomplete="off"
+            spellcheck="false"
             @input="scheduleSearch"
           />
           <button
             v-if="searchTerm"
-            class="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted"
+            class="absolute right-0 top-1/2 grid size-10 -translate-y-1/2 place-items-center text-muted"
             :title="t('files.toolbar.clearSearch')"
             @click="clearSearch"
           >
@@ -3209,7 +3344,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <button
-          class="grid size-9 shrink-0 place-items-center rounded-lg transition-colors"
+          class="grid size-11 shrink-0 place-items-center rounded-lg transition-colors"
           :class="recursiveSearch ? 'bg-accent-soft text-accent' : 'text-muted'"
           :title="
             recursiveSearch ? t('files.toolbar.searchScopeAll') : t('files.toolbar.searchScopeDir')
@@ -3220,7 +3355,7 @@ onBeforeUnmount(() => {
           <AppIcon :name="recursiveSearch ? 'folderOpen' : 'folder'" :size="15" />
         </button>
         <button
-          class="h-9 shrink-0 rounded-lg px-2.5 text-[13px] text-muted"
+          class="h-11 shrink-0 rounded-lg px-3 text-sm text-muted"
           @click="toggleMobileSearch"
         >
           {{ t('common.action.cancel') }}
@@ -3281,18 +3416,226 @@ onBeforeUnmount(() => {
         <!-- 网格 / 画廊视图（虚拟化：只渲染视口内单元格）
              网格 = FileBrowser mosaic 同款横卡：左缩略图盒 + 右名称/大小/时间，固定高
              画廊 = FileBrowser gallery 同款大图：图铺满整格、名称压底 -->
-        <VirtualGrid
+        <div
           v-else-if="viewMode === 'grid' || viewMode === 'gallery'"
+          class="h-full px-3 md:px-0"
+        >
+        <VirtualGrid
           :items="viewMode === 'grid' ? gridEntries : displayEntries"
-          :min-width="viewMode === 'gallery' ? 200 : 240"
-          :cell-height="viewMode === 'gallery' ? undefined : 100"
+          :min-width="viewMode === 'gallery' ? (isMobile ? 108 : 200) : isMobile ? 150 : 240"
+          :cell-height="viewMode === 'gallery' ? undefined : isMobile ? 184 : 100"
+          :gap="isMobile ? (viewMode === 'gallery' ? 8 : 10) : 8"
           :ratio="1"
           :group-for="viewMode === 'grid' ? groupTitleFor : undefined"
           :class="clearance"
           @bottom="loadMore"
         >
           <template #default="{ item: entry }">
+            <!-- ── 手机 · 网格：竖版卡片（上半缩略图/图标，下半名称 + 大小/时间） ── -->
             <button
+              v-if="viewMode === 'grid' && isMobile"
+              type="button"
+              class="entry-tile group relative flex size-full flex-col overflow-hidden rounded-2xl border bg-panel p-2 text-left transition-colors active:bg-elevated/50"
+              :class="[
+                selectMode && isSelected(entry.path) ? 'border-accent bg-accent-soft' : 'border-line/80',
+                selected === entry.path ? 'border-accent/60' : '',
+                dropTargetPath === entry.path ? 'border-accent ring-2 ring-accent/40' : '',
+                linkBroken(entry) ? 'opacity-50' : '',
+              ]"
+              :title="entryTitle(entry)"
+              :data-entry="entry.name"
+              :data-kind="entry.kind"
+              :data-selected="isSelected(entry.path) ? '1' : undefined"
+              :draggable="canMoveCopy"
+              @click="onEntryClick(entry, $event)"
+              @dblclick="activate(entry)"
+              @contextmenu.prevent="openMenu($event, entry)"
+              @dragstart="onEntryDragStart($event, entry)"
+              @dragend="onEntryDragEnd"
+              @dragover="onEntryDragOver($event, entry)"
+              @dragleave="onEntryDragLeave(entry)"
+              @drop="onEntryDrop($event, entry)"
+              @touchstart.passive="onPressStart($event, entry)"
+              @touchmove.passive="onPressMove($event)"
+              @touchend="cancelPress"
+              @touchcancel="cancelPress"
+            >
+              <span
+                class="relative grid min-h-0 w-full flex-1 place-items-center overflow-hidden rounded-xl"
+                :class="[
+                  toneFor(entry),
+                  hasThumb(entry) && !thumbFailed.has(entry.path)
+                    ? 'bg-elevated/60'
+                    : isFolderEntry(entry)
+                      ? 'bg-accent-soft/70'
+                      : 'bg-elevated',
+                ]"
+              >
+                <img
+                  v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
+                  :src="thumbUrl(entry.path, THUMB_WIDTH.tile, entry.modified)"
+                  class="absolute inset-0 size-full object-cover"
+                  loading="lazy"
+                  alt=""
+                  draggable="false"
+                  @error="markThumbFailed(entry.path)"
+                />
+                <AppIcon v-else :name="iconFor(entry)" :size="38" filled />
+                <span
+                  v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
+                  class="pointer-events-none absolute bottom-1.5 left-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
+                >
+                  <AppIcon name="play" :size="11" />
+                </span>
+                <span
+                  v-if="entry.is_symlink && entry.target_is_dir != null"
+                  class="pointer-events-none absolute right-1.5 bottom-1.5 grid size-5 place-items-center rounded-full bg-panel/90 text-ink shadow-sm"
+                >
+                  <AppIcon name="arrowUpRight" :size="10" />
+                </span>
+              </span>
+              <span class="block min-w-0 px-0.5 pt-1.5 pb-0.5">
+                <span class="entry-name line-clamp-2 text-[13px] leading-[1.25] font-medium text-ink">
+                  {{ entry.name }}
+                </span>
+                <span class="mt-1 block truncate text-[11px] leading-none text-muted tabular-nums">
+                  {{ isFolderEntry(entry) ? formatTime(entry.modified) : formatSize(entry.size) }}
+                </span>
+                <span
+                  v-if="isSearching && searchParent(entry)"
+                  class="mt-0.5 block truncate text-[10px] leading-tight text-muted"
+                >
+                  {{ searchParent(entry) }}
+                </span>
+              </span>
+              <span
+                v-if="selectMode"
+                role="checkbox"
+                :aria-checked="isSelected(entry.path)"
+                :title="t('files.select.toggle')"
+                class="entry-check absolute top-2.5 left-2.5 z-10 grid size-6 place-items-center rounded-full border-2 transition-colors"
+                :class="
+                  isSelected(entry.path)
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-white/80 bg-panel/85 text-transparent'
+                "
+                data-select-toggle
+                @click.stop="toggleFromCheckbox(entry)"
+              >
+                <AppIcon name="check" :size="13" />
+              </span>
+              <span
+                v-else
+                role="button"
+                :aria-label="t('files.menu.more')"
+                class="entry-more absolute top-2.5 right-2.5 z-10 grid size-7 place-items-center rounded-full bg-panel/85 text-muted shadow-sm backdrop-blur active:bg-elevated"
+                data-entry-more
+                @click.stop="openSheet(entry)"
+              >
+                <AppIcon name="more" :size="15" />
+              </span>
+            </button>
+
+            <!-- ── 手机 · 画廊：方图铺满，名称压底 ── -->
+            <button
+              v-else-if="viewMode === 'gallery' && isMobile"
+              type="button"
+              class="entry-tile group relative size-full overflow-hidden rounded-xl border text-left transition-colors"
+              :class="[
+                selectMode && isSelected(entry.path)
+                  ? 'border-accent ring-2 ring-accent/50'
+                  : 'border-transparent',
+                selected === entry.path ? 'border-accent/60' : '',
+                dropTargetPath === entry.path ? 'border-accent ring-2 ring-accent/40' : '',
+                linkBroken(entry) ? 'opacity-50' : '',
+              ]"
+              :title="entryTitle(entry)"
+              :data-entry="entry.name"
+              :data-kind="entry.kind"
+              :data-selected="isSelected(entry.path) ? '1' : undefined"
+              :draggable="canMoveCopy"
+              @click="onEntryClick(entry, $event)"
+              @dblclick="activate(entry)"
+              @contextmenu.prevent="openMenu($event, entry)"
+              @dragstart="onEntryDragStart($event, entry)"
+              @dragend="onEntryDragEnd"
+              @dragover="onEntryDragOver($event, entry)"
+              @dragleave="onEntryDragLeave(entry)"
+              @drop="onEntryDrop($event, entry)"
+              @touchstart.passive="onPressStart($event, entry)"
+              @touchmove.passive="onPressMove($event)"
+              @touchend="cancelPress"
+              @touchcancel="cancelPress"
+            >
+              <img
+                v-if="hasThumb(entry) && !thumbFailed.has(entry.path)"
+                :src="thumbUrl(entry.path, THUMB_WIDTH.tile, entry.modified)"
+                class="absolute inset-0 size-full object-cover"
+                loading="lazy"
+                alt=""
+                draggable="false"
+                @error="markThumbFailed(entry.path)"
+              />
+              <span
+                v-else
+                class="absolute inset-0 grid place-items-center"
+                :class="[toneFor(entry), isFolderEntry(entry) ? 'bg-accent-soft/70' : 'bg-elevated']"
+              >
+                <AppIcon :name="iconFor(entry)" :size="34" filled />
+              </span>
+              <span
+                v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
+                class="pointer-events-none absolute bottom-7 left-1.5 z-[4] grid size-5 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
+              >
+                <AppIcon name="play" :size="9" />
+              </span>
+              <span
+                v-if="entry.is_symlink && entry.target_is_dir != null"
+                class="pointer-events-none absolute right-1.5 bottom-7 z-[4] grid size-5 place-items-center rounded-full bg-panel/90 text-ink shadow-sm"
+              >
+                <AppIcon name="arrowUpRight" :size="9" />
+              </span>
+              <span
+                class="absolute inset-x-0 bottom-0 z-[5] truncate px-1.5 pt-3.5 pb-1.5 text-left text-[11px] leading-tight"
+                :class="
+                  hasThumb(entry) && !thumbFailed.has(entry.path)
+                    ? 'bg-gradient-to-t from-black/85 via-black/45 to-transparent text-white'
+                    : 'bg-panel/90 text-ink'
+                "
+              >
+                {{ entry.name }}
+              </span>
+              <span
+                v-if="selectMode"
+                role="checkbox"
+                :aria-checked="isSelected(entry.path)"
+                :title="t('files.select.toggle')"
+                class="entry-check absolute top-2.5 left-2.5 z-10 grid size-6 place-items-center rounded-full border-2 transition-colors"
+                :class="
+                  isSelected(entry.path)
+                    ? 'border-accent bg-accent text-white'
+                    : 'border-white/80 bg-black/35 text-transparent'
+                "
+                data-select-toggle
+                @click.stop="toggleFromCheckbox(entry)"
+              >
+                <AppIcon name="check" :size="13" />
+              </span>
+              <span
+                v-else
+                role="button"
+                :aria-label="t('files.menu.more')"
+                class="entry-more absolute top-2 right-2 z-10 grid size-7 place-items-center rounded-full bg-black/40 text-white shadow-sm backdrop-blur active:bg-black/60"
+                data-entry-more
+                @click.stop="openSheet(entry)"
+              >
+                <AppIcon name="more" :size="14" />
+              </span>
+            </button>
+
+            <!-- ── 桌面：FileBrowser mosaic 横卡 / 画廊大图 ── -->
+            <button
+              v-else
               type="button"
               class="entry-tile group relative size-full border border-transparent text-left transition-colors hover:border-line"
               :class="[
@@ -3322,28 +3665,17 @@ onBeforeUnmount(() => {
               @touchend="cancelPress"
               @touchcancel="cancelPress"
             >
-              <!-- 窄屏「…」：触屏没有右键，重命名/分享/属性只能从这里进（设计文档 8.6） -->
-              <span
-                v-if="isMobile"
-                role="button"
-                :aria-label="t('files.menu.more')"
-                class="absolute right-0.5 top-0.5 z-10 grid size-8 place-items-center rounded-full bg-panel/85 text-muted shadow-sm active:bg-elevated"
-                data-entry-more
-                @click.stop="openSheet(entry)"
-              >
-                <AppIcon name="more" :size="15" />
-              </span>
-              <!-- 悬停浮现复选框（设计文档 3.2.1 / 8.4.12）：左上角，与缩略图角标区分 -->
+              <!-- 桌面悬停浮现复选框（设计文档 3.2.1 / 8.4.12）：左上角，与缩略图角标区分 -->
               <span
                 role="checkbox"
                 :aria-checked="isSelected(entry.path)"
                 :title="t('files.select.toggle')"
-                class="absolute left-1 top-1 z-10 grid size-5 cursor-pointer place-items-center rounded-full border transition-all"
+                class="entry-check absolute top-1 left-1 z-10 grid size-5 cursor-pointer place-items-center rounded-full border transition-all"
                 :class="[
                   isSelected(entry.path)
                     ? 'border-accent bg-accent text-white'
                     : 'border-line bg-panel/90 text-transparent hover:border-accent/60',
-                  selectMode ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+                  selectMode || coarsePointer ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
                 ]"
                 data-select-toggle
                 @click.stop="toggleFromCheckbox(entry)"
@@ -3366,14 +3698,12 @@ onBeforeUnmount(() => {
                     @error="markThumbFailed(entry.path)"
                   />
                   <AppIcon v-else :name="iconFor(entry)" :size="40" filled />
-                  <!-- 软链接角标：文件夹/文件图标叠快捷方式箭头（设计文档 3.2.7） -->
                   <span
                     v-if="entry.is_symlink && entry.target_is_dir != null"
                     class="pointer-events-none absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-panel/90 text-ink shadow-sm"
                   >
                     <AppIcon name="arrowUpRight" :size="9" />
                   </span>
-                  <!-- 视频封面之上叠播放角标，一眼区分「能看」和「只是文件」 -->
                   <span
                     v-if="entry.kind === 'video' && !thumbFailed.has(entry.path)"
                     class="pointer-events-none absolute right-1 bottom-1 grid size-5 place-items-center rounded-full bg-black/55 text-white backdrop-blur"
@@ -3385,7 +3715,6 @@ onBeforeUnmount(() => {
                   <span class="entry-name block truncate text-[13px] leading-tight text-ink">
                     {{ entry.name }}
                   </span>
-                  <!-- 参照 FileBrowser：文件大小单独占一行，时间固定在最下面 -->
                   <span
                     v-if="!isFolderEntry(entry)"
                     class="mt-1 block truncate text-[11px] leading-tight text-muted tabular-nums"
@@ -3395,7 +3724,6 @@ onBeforeUnmount(() => {
                   <span class="mt-0.5 block truncate text-[11px] leading-tight text-muted tabular-nums">
                     {{ formatTime(entry.modified) }}
                   </span>
-                  <!-- 搜索结果可能来自任意子目录，标出它所在的位置 -->
                   <span
                     v-if="isSearching && searchParent(entry)"
                     class="block truncate text-[10px] leading-tight text-muted"
@@ -3448,6 +3776,7 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </VirtualGrid>
+        </div>
 
         <!-- 列表视图（定高虚拟列表）：FileBrowser 同款行布局——图标/缩略图 + 名称 + 大小 + 时间。
              表头与 VirtualList 包在 h-full flex-col 里：表头不参与滚动高度，
@@ -3457,7 +3786,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <div class="flex h-full min-h-0 flex-col">
             <div
-              class="flex h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 text-[12px] font-medium text-muted sm:pr-[12%]"
+              class="hidden h-11 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 text-[12px] font-medium text-muted md:flex md:pr-[12%]"
             >
               <span class="size-4 shrink-0" aria-hidden="true"></span>
               <span class="size-7 shrink-0" aria-hidden="true"></span>
@@ -3470,13 +3799,13 @@ onBeforeUnmount(() => {
             <div class="min-h-0 flex-1">
               <VirtualList
                 :items="displayEntries"
-                :row-height="56"
+                :row-height="isMobile ? 64 : 56"
                 :class="clearance"
                 @bottom="loadMore"
               >
           <template #default="{ item: entry, index }">
             <div
-              class="entry-tile group flex h-full cursor-default items-center gap-3 px-4 text-sm transition-colors hover:bg-elevated/60 sm:pr-[12%]"
+              class="entry-tile group flex h-full cursor-default items-center gap-3 px-3 text-sm transition-colors hover:bg-elevated/60 active:bg-elevated/70 md:px-4 md:pr-[12%] md:active:bg-transparent"
               :class="[
                 index > 0 ? 'border-t border-line/60' : '',
                 selected === entry.path ? 'bg-accent-soft' : '',
@@ -3502,12 +3831,13 @@ onBeforeUnmount(() => {
               @touchend="cancelPress"
               @touchcancel="cancelPress"
             >
-              <!-- 列表复选框：与网格同款悬停浮现（空间常驻，保证表头列对齐） -->
+              <!-- 列表复选框：桌面悬停浮现；手机只进多选模式后出现，平时不占行内空间 -->
               <span
+                v-if="selectMode || !isMobile"
                 role="checkbox"
                 :aria-checked="isSelected(entry.path)"
                 :title="t('files.select.toggle')"
-                class="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full border transition-opacity"
+                class="entry-check relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full border transition-opacity md:size-4"
                 :class="[
                   isSelected(entry.path)
                     ? 'border-accent bg-accent text-white'
@@ -3521,7 +3851,7 @@ onBeforeUnmount(() => {
               </span>
               <!-- 图标盒：图片/视频出真缩略图（与网格同源缓存），其余类型用类型图标 -->
               <span
-                class="relative grid size-7 shrink-0 place-items-center overflow-hidden rounded-lg"
+                class="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-xl md:size-7 md:rounded-lg"
                 :class="toneFor(entry)"
               >
                 <img
@@ -3531,7 +3861,7 @@ onBeforeUnmount(() => {
                   :alt="entry.name"
                   @error="markThumbFailed(entry.path)"
                 />
-                <AppIcon v-else :name="iconFor(entry)" :size="22" filled />
+                <AppIcon v-else :name="iconFor(entry)" :size="isMobile ? 24 : 22" filled />
                 <!-- 软链接角标：列表视图同样叠快捷方式箭头 -->
                 <span
                   v-if="entry.is_symlink && entry.target_is_dir != null"
@@ -3540,27 +3870,40 @@ onBeforeUnmount(() => {
                   <AppIcon name="arrowUpRight" :size="7" />
                 </span>
               </span>
-              <span class="entry-name min-w-0 flex-1 truncate text-ink" :title="entryTitle(entry)">
-                {{ entry.name }}
-                <span v-if="isSearching && searchParent(entry)" class="ml-1 text-[11px] text-muted">
-                  {{ searchParent(entry) }}
+              <span class="min-w-0 flex-1">
+                <span
+                  class="entry-name block truncate text-[15px] leading-tight text-ink md:text-sm"
+                  :title="entryTitle(entry)"
+                >
+                  {{ entry.name }}
+                  <span v-if="isSearching && searchParent(entry)" class="ml-1 text-[11px] text-muted">
+                    {{ searchParent(entry) }}
+                  </span>
+                </span>
+                <!-- 手机副行：大小 · 修改时间（或目录的修改时间），信息不被裁掉 -->
+                <span class="mt-1 block truncate text-[11px] leading-tight text-muted tabular-nums md:hidden">
+                  {{
+                    isFolderEntry(entry)
+                      ? formatTime(entry.modified)
+                      : `${formatSize(entry.size)} · ${formatTime(entry.modified)}`
+                  }}
                 </span>
               </span>
-              <span class="w-[22%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums sm:w-[18%]">
+              <span class="hidden w-[18%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums md:block">
                 {{ isFolderEntry(entry) ? '—' : formatSize(entry.size) }}
               </span>
-              <span class="hidden w-[26%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums sm:block">
+              <span class="hidden w-[26%] shrink-0 text-center text-[13px] text-muted whitespace-nowrap tabular-nums md:block">
                 {{ formatTime(entry.modified) }}
               </span>
               <button
                 v-if="isMobile"
                 type="button"
-                class="grid size-9 shrink-0 place-items-center rounded-lg text-muted active:bg-elevated"
+                class="-mr-2 grid size-11 shrink-0 place-items-center rounded-lg text-muted active:bg-elevated"
                 :title="t('files.menu.more')"
                 data-entry-more
                 @click.stop="openSheet(entry)"
               >
-                <AppIcon name="more" :size="16" />
+                <AppIcon name="more" :size="18" />
               </button>
             </div>
           </template>
@@ -3630,81 +3973,87 @@ onBeforeUnmount(() => {
         </div>
       </footer>
 
-      <!-- 多选操作栏（设计文档 8.6 第 2 条：安全区 + 列表底部补等量 padding） -->
+      <!-- 多选操作栏（设计文档 8.6 第 2 条）：手机端一行等宽图标+文字，热区 48px；底部安全区由 Tab 栏让出 -->
       <Transition name="fade">
         <div
           v-if="selectMode"
           class="absolute inset-x-0 bottom-0 z-30 border-t border-line bg-panel/95 backdrop-blur"
-          style="padding-bottom: env(safe-area-inset-bottom)"
           data-testid="select-bar"
         >
-          <!--
-            手机上按钮只留图标等于让用户猜（下载/移动/复制/删除四个箭头和方块太像），
-            这里分两行：上面一行「已选 N 项 + 取消」，下面一行等宽图标+文字（设计文档 8.6）。
-          -->
           <div class="px-3 py-2">
-            <div class="flex items-center gap-1.5 pb-2 sm:hidden">
-              <span class="min-w-0 flex-1 truncate text-[12px] text-muted">
+            <div class="flex items-center gap-2 pb-2 sm:hidden">
+              <span class="min-w-0 flex-1 truncate text-sm text-muted">
                 {{ t('files.select.count', { count: selection.length }) }}
               </span>
               <button
-                class="touch-chip rounded-md bg-elevated px-3 py-1 text-[12px] text-ink"
+                type="button"
+                class="grid min-h-10 shrink-0 place-items-center rounded-lg px-3 text-sm text-accent active:bg-elevated"
+                data-testid="select-all-toggle"
+                @click="toggleSelectAll"
+              >
+                {{ allSelected ? t('files.select.clearAll') : t('files.select.all') }}
+              </button>
+              <button
+                type="button"
+                class="grid min-h-11 shrink-0 place-items-center rounded-lg bg-elevated px-4 text-sm text-ink active:bg-line"
                 @click="exitSelect"
               >
                 {{ t('files.select.cancel') }}
               </button>
             </div>
-            <div class="flex items-center gap-1.5">
+            <div class="flex items-center gap-1.5 sm:gap-2">
               <span class="hidden min-w-0 flex-1 truncate text-[12px] text-muted sm:block">
                 {{ t('files.select.count', { count: selection.length }) }}
               </span>
-              <button
-                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 sm:flex-none"
-                @click="downloadSelected"
-              >
-                <AppIcon name="download" :size="12" />
+              <button type="button" class="select-action" @click="downloadSelected">
+                <AppIcon name="download" :size="17" class="size-4 sm:size-3" />
                 <span>{{ t('files.select.download') }}</span>
               </button>
               <button
                 v-if="extractTarget"
-                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                type="button"
+                class="select-action"
                 :disabled="!canWrite"
                 :title="canWrite ? '' : t('files.readonly.tooltip')"
                 data-testid="select-extract"
                 @click="extractSelected"
               >
-                <AppIcon name="folderOpen" :size="12" />
+                <AppIcon name="folderOpen" :size="17" class="size-4 sm:size-3" />
                 <span>{{ t('files.select.extract') }}</span>
               </button>
               <button
-                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                type="button"
+                class="select-action"
                 :disabled="!canMoveCopy"
                 :title="canMoveCopy ? '' : t('files.readonly.tooltip')"
                 @click="openTransferDialog('move', selectedEntries)"
               >
-                <AppIcon name="arrowRight" :size="12" />
+                <AppIcon name="arrowRight" :size="17" class="size-4 sm:size-3" />
                 <span>{{ t('files.select.move') }}</span>
               </button>
               <button
-                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] text-ink transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                type="button"
+                class="select-action"
                 :disabled="!canMoveCopy"
                 :title="canMoveCopy ? '' : t('files.readonly.tooltip')"
                 @click="openTransferDialog('copy', selectedEntries)"
               >
-                <AppIcon name="gallery" :size="12" />
+                <AppIcon name="gallery" :size="17" class="size-4 sm:size-3" />
                 <span>{{ t('files.select.copy') }}</span>
               </button>
               <button
-                class="touch-chip flex flex-1 items-center justify-center gap-1 rounded-md border border-line px-2 py-1 text-[12px] fg-danger transition-colors hover:border-red-400/50 disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none"
+                type="button"
+                class="select-action fg-danger"
                 :disabled="!canDelete"
                 :title="canDelete ? '' : t('files.readonly.tooltip')"
                 @click="openDeleteDialog(selectedEntries)"
               >
-                <AppIcon name="trash" :size="12" />
+                <AppIcon name="trash" :size="17" class="size-4 sm:size-3" />
                 <span>{{ t('files.select.delete') }}</span>
               </button>
               <button
-                class="touch-chip hidden rounded-md bg-elevated px-2 py-1 text-[12px] text-ink transition-colors hover:bg-line sm:block"
+                type="button"
+                class="hidden min-h-9 shrink-0 place-items-center rounded-md bg-elevated px-3 text-xs text-ink transition-colors active:bg-line sm:grid"
                 @click="exitSelect"
               >
                 {{ t('files.select.cancel') }}
@@ -3715,6 +4064,191 @@ onBeforeUnmount(() => {
       </Transition>
       </template>
     </div>
+
+    <!-- 移动端主操作 FAB：右下角「＋」→ 上传 / 新建（拇指区，区别于右上「⋯」菜单） -->
+    <button
+      v-if="isMobile && currentPath && canWrite && !selectMode"
+      type="button"
+      class="fixed right-4 z-30 grid size-14 place-items-center rounded-full bg-accent text-white shadow-lg shadow-black/30 transition-transform active:scale-95 md:hidden"
+      :style="mobileFabStyle"
+      :title="t('files.sheet.quickTitle')"
+      :aria-label="t('files.sheet.quickTitle')"
+      data-testid="mobile-fab"
+      @click="quickSheetOpen = true"
+    >
+      <AppIcon name="plus" :size="26" />
+    </button>
+
+    <!-- 移动端「＋」底部面板：上传 / 新建文件夹 / 新建文件 -->
+    <Teleport to="body">
+      <div
+        v-if="quickSheetOpen"
+        class="fixed inset-0 z-[86] grid place-items-center modal-overlay bg-black/50 md:hidden"
+        data-testid="files-quick-sheet"
+        @click.self="quickSheetOpen = false"
+      >
+        <div class="modal-card w-full max-w-full rounded-t-2xl border-t border-line bg-panel shadow-2xl">
+          <div class="mx-auto mb-1 h-1 w-9 rounded-full bg-line" />
+          <div class="flex items-center gap-2 border-b border-line px-4 pb-3">
+            <p class="min-w-0 flex-1 truncate text-base font-medium text-ink">{{ mobileSheetTitle }}</p>
+            <button
+              type="button"
+              class="grid size-11 shrink-0 place-items-center rounded-lg text-muted active:bg-elevated"
+              :aria-label="t('common.action.close')"
+              @click="quickSheetOpen = false"
+            >
+              <AppIcon name="close" :size="18" />
+            </button>
+          </div>
+          <div class="space-y-2 px-4 pt-3 pb-2">
+            <button
+              type="button"
+              class="sheet-action quick-action quick-primary rounded-xl"
+              data-testid="quick-upload"
+              @click="runQuickAction('upload')"
+            >
+              <AppIcon name="upload" :size="20" />
+              <span class="font-medium">{{ t('files.toolbar.upload') }}</span>
+            </button>
+            <button
+              type="button"
+              class="sheet-action quick-action rounded-xl border border-line"
+              data-testid="quick-new-dir"
+              @click="runQuickAction('dir')"
+            >
+              <AppIcon name="folder" :size="20" class="text-muted" />
+              {{ t('files.toolbar.newFolder') }}
+            </button>
+            <button
+              type="button"
+              class="sheet-action quick-action rounded-xl border border-line"
+              data-testid="quick-new-file"
+              @click="runQuickAction('file')"
+            >
+              <AppIcon name="file" :size="20" class="text-muted" />
+              {{ t('files.toolbar.newFile') }}
+            </button>
+          </div>
+          <div class="px-4 pt-1">
+            <button
+              type="button"
+              class="h-12 w-full rounded-xl bg-elevated text-sm text-muted active:bg-line"
+              @click="quickSheetOpen = false"
+            >
+              {{ t('common.action.cancel') }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 移动端右上「⋯」下拉菜单：从按钮下方展开（对齐右上角），含刷新 / 隐藏文件 / 多选 / 排序 / 视图 -->
+    <Teleport to="body">
+      <Transition name="menu-pop">
+        <div
+          v-if="mobileSheetOpen"
+          class="fixed inset-0 z-[85] bg-black/25 md:hidden"
+          data-testid="files-mobile-sheet"
+          @click.self="mobileSheetOpen = false"
+        >
+          <div
+            class="mobile-more-menu absolute flex w-[min(19rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl"
+            :style="mobileMenuStyle"
+            role="menu"
+            :aria-label="mobileSheetTitle"
+            data-testid="files-mobile-menu"
+          >
+            <div class="flex shrink-0 items-center gap-2 border-b border-line/70 px-4 py-2.5">
+              <span class="min-w-0 flex-1 truncate text-xs text-muted">{{ mobileSheetTitle }}</span>
+              <button
+                type="button"
+                class="grid size-9 shrink-0 place-items-center rounded-lg text-muted active:bg-elevated"
+                :aria-label="t('common.action.close')"
+                @click="mobileSheetOpen = false"
+              >
+                <AppIcon name="close" :size="16" />
+              </button>
+            </div>
+            <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1.5">
+              <button
+                type="button"
+                role="menuitem"
+                class="mobile-menu-row"
+                @click="mobileSheetOpen = false; open(currentPath)"
+              >
+                <AppIcon
+                  name="refresh"
+                  :size="18"
+                  class="text-muted"
+                  :class="refreshing ? 'animate-spin' : ''"
+                />
+                {{ t('files.toolbar.refresh') }}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="mobile-menu-row"
+                @click="mobileSheetOpen = false; toggleHidden()"
+              >
+                <AppIcon :name="showHidden ? 'eyeOff' : 'eye'" :size="18" class="text-muted" />
+                {{ showHidden ? t('files.toolbar.hideHidden') : t('files.toolbar.showHidden') }}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="mobile-menu-row"
+                data-testid="mobile-enter-select"
+                @click="startSelectMode"
+              >
+                <AppIcon name="check" :size="18" class="text-muted" />
+                {{ t('files.select.mode') }}
+              </button>
+
+              <div class="my-1.5 border-t border-line/70" />
+              <p class="px-4 pt-1 pb-1.5 text-[11px] font-semibold text-muted">
+                {{ t('files.sort.label') }}
+              </p>
+              <div class="grid grid-cols-2 gap-2 px-4">
+                <button
+                  v-for="option in SORT_OPTIONS"
+                  :key="option.key"
+                  type="button"
+                  role="menuitemradio"
+                  :aria-checked="sortKey === option.key"
+                  class="sheet-option"
+                  :class="sortKey === option.key ? 'is-active' : ''"
+                  @click="mobileSheetOpen = false; applySort(option.key)"
+                >
+                  {{ t(`files.sort.${option.key}`) }}
+                  <span v-if="sortKey === option.key" class="text-[11px]">{{
+                    sortDir === 'asc' ? '↑' : '↓'
+                  }}</span>
+                </button>
+              </div>
+
+              <p class="px-4 pt-3 pb-1.5 text-[11px] font-semibold text-muted">
+                {{ t('files.toolbar.viewLabel') }}
+              </p>
+              <div class="grid grid-cols-3 gap-1.5 px-4 pb-1.5">
+                <button
+                  v-for="mode in VIEW_ORDER"
+                  :key="mode"
+                  type="button"
+                  role="menuitemradio"
+                  :aria-checked="viewMode === mode"
+                  class="sheet-option"
+                  :class="viewMode === mode ? 'is-active' : ''"
+                  @click="setViewMode(mode)"
+                >
+                  <AppIcon :name="VIEW_MODE_ICON[mode]" :size="14" />
+                  {{ t(`files.toolbar.view.${mode}`) }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Transition>
+    </Teleport>
 
     <!-- 全局右键菜单（设计文档 3.2.5：文件管理 / 灯箱 / 影视库共用同一组件） -->
     <ContextMenu
@@ -3766,7 +4300,7 @@ onBeforeUnmount(() => {
           {{ t('files.select.downloadConfirm', { count: bulkDownloadConfirm.length }) }}
         </p>
         <p class="mt-2 text-xs leading-relaxed text-muted">{{ t('files.select.downloadHint') }}</p>
-        <div class="mt-5 flex justify-end gap-2">
+        <div class="modal-actions mt-5">
           <button
             class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
             @click="bulkDownloadConfirm = null"
@@ -3806,15 +4340,18 @@ onBeforeUnmount(() => {
             v-model="createDialog.name"
             type="text"
             :placeholder="t('files.create.placeholder')"
-            class="mt-1 w-full rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+            class="mt-1 w-full rounded-lg border border-line bg-elevated px-3 py-2.5 text-sm text-ink outline-none focus:border-accent"
             data-testid="create-name"
+            autocapitalize="none"
+            autocorrect="off"
+            spellcheck="false"
             autofocus
             @keydown.enter="submitCreate"
             @keydown.esc="createDialog = null"
           />
         </label>
         <p v-if="createDialog.error" class="mt-3 text-xs fg-danger">{{ createDialog.error }}</p>
-        <div class="mt-5 flex justify-end gap-2">
+        <div class="modal-actions mt-5">
           <button
             class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
             @click="createDialog = null"
@@ -3849,7 +4386,7 @@ onBeforeUnmount(() => {
     <Transition name="fade">
       <div
         v-if="toast"
-        class="pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-panel px-4 py-2 text-xs text-ink shadow-lg"
+        class="pointer-events-none fixed bottom-[calc(var(--tabbar-h)+1.5rem)] left-1/2 z-50 -translate-x-1/2 rounded-full border border-line bg-panel px-4 py-2 text-xs text-ink shadow-lg md:bottom-6"
       >
         {{ toast }}
       </div>
@@ -3886,5 +4423,110 @@ onBeforeUnmount(() => {
 }
 .menu-item:hover {
   background: var(--bg-elevated);
+}
+
+/* 多选操作栏按钮：手机端等宽竖排（图标 + 文字），桌面端保持紧凑横排 */
+.select-action {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 3rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-color);
+  padding: 0 0.25rem;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-main);
+  transition: background-color 0.15s ease;
+}
+.select-action:active {
+  background: var(--bg-elevated);
+}
+.select-action:disabled {
+  opacity: 0.4;
+}
+@media (min-width: 640px) {
+  .select-action {
+    flex: 0 0 auto;
+    min-height: 2.25rem;
+    flex-direction: row;
+    gap: 0.25rem;
+    padding: 0 0.75rem;
+    font-size: 0.75rem;
+  }
+}
+
+/* 触屏命中区补偿：视觉圆形 24px，透明伪元素把可点范围扩到约 44px */
+.entry-check::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border-radius: 999px;
+}
+.entry-more::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: 999px;
+}
+
+/* 「＋」面板的动作行：比通用面板行更高（56px），拇指更好点 */
+.quick-action {
+  min-height: 3.5rem;
+  border-radius: 0.75rem;
+}
+/* 右上「⋯」下拉菜单：行高 48px；出现方向从触发按钮所在角（右上）展开 */
+.mobile-menu-row {
+  display: flex;
+  width: 100%;
+  min-height: 3rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0 1rem;
+  text-align: left;
+  font-size: 0.9375rem;
+  color: var(--text-main);
+  transition: background-color 0.15s ease;
+}
+.mobile-menu-row:active {
+  background: var(--bg-elevated);
+}
+.mobile-more-menu {
+  transform-origin: top right;
+}
+/* 下拉菜单里的分段选项（排序 / 视图）：三列并排也保持单行，不把「列表视图」折成两行 */
+.mobile-more-menu .sheet-option {
+  gap: 0.25rem;
+  padding: 0 0.25rem;
+  font-size: 0.78125rem;
+  white-space: nowrap;
+}
+.menu-pop-enter-active,
+.menu-pop-leave-active {
+  transition: opacity 0.16s ease;
+}
+.menu-pop-enter-active .mobile-more-menu,
+.menu-pop-leave-active .mobile-more-menu {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.menu-pop-enter-from,
+.menu-pop-leave-to {
+  opacity: 0;
+}
+.menu-pop-enter-from .mobile-more-menu,
+.menu-pop-leave-to .mobile-more-menu {
+  transform: translateY(-8px) scale(0.94);
+}
+
+/* 「＋」面板里的主操作（上传）：整行墨色底，与新建区分开 */
+.quick-primary {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.quick-primary:active {
+  background: color-mix(in oklab, var(--accent) 22%, transparent);
 }
 </style>

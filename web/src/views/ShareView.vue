@@ -125,7 +125,7 @@ onMounted(() => void boot())
 </script>
 
 <template>
-  <div class="grid min-h-dvh place-items-center bg-canvas px-4 py-10 text-ink">
+  <div class="grid min-h-dvh place-items-center bg-canvas px-4 py-6 text-ink" style="padding-top: calc(1.5rem + env(safe-area-inset-top, 0px)); padding-bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px)); padding-left: calc(1rem + env(safe-area-inset-left, 0px)); padding-right: calc(1rem + env(safe-area-inset-right, 0px))">
     <div class="w-full max-w-lg">
       <!-- 加载中 -->
       <div v-if="loading" class="space-y-3 rounded-2xl border border-line bg-panel p-6">
@@ -135,7 +135,7 @@ onMounted(() => void boot())
       </div>
 
       <!-- 错误 / 过期 / 需要口令 -->
-      <div v-else-if="!info" class="rounded-2xl border border-line bg-panel p-8 text-center">
+      <div v-else-if="!info" class="rounded-2xl border border-line bg-panel p-5 text-center sm:p-8">
         <span class="mx-auto mb-3 grid size-12 place-items-center rounded-full bg-elevated text-muted">
           <AppIcon :name="needPassword ? 'lock' : 'alert'" :size="22" />
         </span>
@@ -146,7 +146,7 @@ onMounted(() => void boot())
 
         <form
           v-if="needPassword"
-          class="mx-auto mt-4 flex max-w-xs items-center gap-2"
+          class="mx-auto mt-4 flex w-full max-w-xs flex-col items-stretch gap-2 sm:flex-row sm:items-center"
           @submit.prevent="boot(password)"
         >
           <div class="min-w-0 flex-1">
@@ -154,12 +154,14 @@ onMounted(() => void boot())
               v-model="password"
               :placeholder="t('shares.public.passwordPlaceholder')"
               autofocus
-              class="w-full rounded-lg border border-line bg-elevated px-3 py-2 text-xs outline-none focus:border-accent"
+              autocapitalize="none"
+              spellcheck="false"
+              class="w-full rounded-lg border border-line bg-elevated px-3 py-3 text-sm outline-none focus:border-accent"
             />
           </div>
           <button
             type="submit"
-            class="shrink-0 rounded-lg bg-accent px-3 py-2 text-xs font-medium text-white hover:opacity-90"
+            class="min-h-12 shrink-0 rounded-lg bg-accent px-5 py-3 text-sm font-medium text-white hover:opacity-90"
           >
             {{ t('shares.public.unlock') }}
           </button>
@@ -210,7 +212,7 @@ onMounted(() => void boot())
           <a
             v-if="info.allow_download"
             :href="downloadUrlOf()"
-            class="flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+            class="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-medium text-white transition-opacity hover:opacity-90"
           >
             <AppIcon name="archive" :size="15" />
             {{ t('shares.public.download') }}
@@ -220,10 +222,10 @@ onMounted(() => void boot())
 
         <!-- 目录：列表浏览 -->
         <div v-else>
-          <div class="flex items-center gap-2 border-b border-line/60 px-4 py-2.5 text-xs">
+          <div class="flex items-center gap-2 border-b border-line/60 px-4 py-2 text-xs">
             <button
               v-if="currentSub"
-              class="flex items-center gap-1 rounded-md px-2 py-1 text-muted transition-colors hover:bg-elevated hover:text-ink"
+              class="grid min-h-11 shrink-0 place-items-center gap-1 rounded-md px-3 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink md:flex md:min-h-0 md:px-2 md:py-1"
               @click="openFolder(parentSub())"
             >
               <AppIcon name="arrowLeft" :size="13" />
@@ -248,7 +250,7 @@ onMounted(() => void boot())
               <li
                 v-for="entry in entries"
                 :key="entry.sub"
-                class="flex items-center gap-2.5 px-4 py-2.5"
+                class="flex min-h-14 items-center gap-2.5 px-4 py-3"
                 :class="entry.is_dir ? 'cursor-pointer hover:bg-elevated/60' : ''"
                 @click="openEntry(entry)"
               >
@@ -262,7 +264,7 @@ onMounted(() => void boot())
                 <a
                   v-if="!entry.is_dir && info.allow_download"
                   :href="downloadUrlOf(entry.sub)"
-                  class="shrink-0 rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                  class="grid size-11 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated"
                   :title="t('common.action.download')"
                   :data-sub="entry.sub"
                   @click.stop

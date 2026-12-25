@@ -167,7 +167,7 @@ const style = computed(() => (isSheet.value ? undefined : { left: `${pos.value.x
       <div v-if="isSheet" class="px-3 pt-1" style="padding-bottom: env(safe-area-inset-bottom, 0px)">
         <button
           type="button"
-          class="mb-2 h-11 w-full rounded-xl bg-elevated text-[13px] text-muted"
+          class="mb-2 h-12 w-full rounded-xl bg-elevated text-sm text-muted active:bg-line"
           @click="close"
         >
           {{ $t('common.action.cancel') }}

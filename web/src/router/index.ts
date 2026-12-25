@@ -27,6 +27,8 @@ declare module 'vue-router' {
      * 会让用户分不清哪个能点、点哪个（设计文档 8.6）。这类「自带路径」的页面只保留页面名。
      */
     hideCrumb?: boolean
+    /** 移动端隐藏全局顶栏（页面自带顶栏，如文件管理 / 终端） */
+    mobileBare?: boolean
   }
 }
 
@@ -59,6 +61,7 @@ const routes: RouteRecordRaw[] = [
       subtitle: 'common.subtitle.files',
       hideCrumb: true,
       fullHeight: true,
+      mobileBare: true,
     },
   },
   {
@@ -72,6 +75,7 @@ const routes: RouteRecordRaw[] = [
       subtitle: 'common.subtitle.files',
       hideCrumb: true,
       fullHeight: true,
+      mobileBare: true,
     },
   },
   {
@@ -114,6 +118,7 @@ const routes: RouteRecordRaw[] = [
       icon: 'terminal',
       subtitle: 'common.subtitle.terminal',
       fullHeight: true,
+      mobileBare: true,
     },
   },
   {

@@ -31,6 +31,7 @@ import {
 import { filesApi, type MountPoint } from '../api/files'
 import type { DirChoice, DirRoot } from '../lib/dir-picker'
 import { useBackClose } from '../composables/useBackClose'
+import { currentTrack } from '../stores/player'
 import { useScrollLock } from '../composables/useScrollLock'
 import { useToast } from '../composables/useToast'
 import { APP_BASE } from '../lib/base'
@@ -961,12 +962,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mx-auto w-full max-w-5xl px-4 py-6 md:px-8 md:py-10">
+  <section class="mobile-tappable mx-auto w-full max-w-5xl px-4 py-5 pb-24 md:px-8 md:py-10 md:pb-10">
     <!-- 页头：任务 / 引擎设置共用一行，右侧按钮随视图换 -->
     <div class="flex flex-wrap items-start gap-3">
       <div class="min-w-0 flex-1">
         <div class="flex flex-wrap items-center gap-2">
-          <p class="text-sm font-semibold text-ink">
+          <p
+            class="text-sm font-semibold text-ink"
+            :class="view === 'tasks' ? 'hidden md:block' : ''"
+          >
             {{ t(view === 'tasks' ? 'downloads.heading' : 'downloads.settings.title') }}
           </p>
           <span
@@ -999,7 +1003,7 @@ onUnmounted(() => {
       <div class="flex shrink-0 items-center gap-2">
         <template v-if="view === 'tasks'">
           <button
-            class="flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+            class="hidden h-11 items-center gap-1.5 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50 md:flex md:h-9 md:px-3 md:text-xs"
             :disabled="!enabled"
             data-testid="download-add"
             @click="openAdd"
@@ -1008,7 +1012,7 @@ onUnmounted(() => {
             {{ t('downloads.add') }}
           </button>
           <button
-            class="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
+            class="flex h-11 items-center gap-1.5 rounded-lg border border-line px-4 text-sm text-muted transition-colors hover:border-accent/50 hover:text-ink md:h-9 md:px-3 md:text-xs"
             data-testid="download-settings"
             @click="openSettings"
           >
@@ -1018,7 +1022,7 @@ onUnmounted(() => {
         </template>
         <button
           v-else
-          class="flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs text-muted transition-colors hover:border-accent/50 hover:text-ink"
+          class="flex h-11 items-center gap-1.5 rounded-lg border border-line px-4 text-sm text-muted transition-colors hover:border-accent/50 hover:text-ink md:h-9 md:px-3 md:text-xs"
           data-testid="download-back"
           @click="showTasks"
         >
@@ -1039,11 +1043,11 @@ onUnmounted(() => {
       </div>
 
       <template v-else>
-        <div class="mt-5 flex items-center gap-1 border-b border-line">
+        <div class="mt-5 flex items-center gap-1 overflow-x-auto border-b border-line">
           <button
             v-for="item in TABS"
             :key="item"
-            class="relative -mb-px border-b-2 px-3 py-2 text-xs transition-colors"
+            class="relative -mb-px flex min-h-11 shrink-0 items-center border-b-2 px-4 py-2.5 text-sm transition-colors md:min-h-0 md:px-3 md:py-2 md:text-xs"
             :class="
               tab === item
                 ? 'border-accent font-medium text-ink'
@@ -1056,7 +1060,7 @@ onUnmounted(() => {
           </button>
           <button
             v-if="tab === 'done' && groups.done.length"
-            class="ml-auto mb-1 rounded-md px-2 py-1 text-[11px] text-muted transition-colors hover:text-ink"
+            class="ml-auto grid min-h-11 shrink-0 place-items-center rounded-md px-3 text-xs text-muted transition-colors active:bg-elevated md:mb-1 md:min-h-0 md:px-2 md:py-1 md:text-[11px]"
             @click="purgeStopped"
           >
             {{ t('downloads.clearDone') }}
@@ -1071,7 +1075,7 @@ onUnmounted(() => {
           <div
             v-for="(task, index) in rows"
             :key="task.gid"
-            class="flex items-start gap-3 border-b border-line/60 px-4 py-3 last:border-b-0"
+            class="flex items-start gap-3 border-b border-line/60 px-3 py-3 last:border-b-0 md:px-4"
             :class="index % 2 === 1 ? 'bg-elevated/40' : ''"
             :data-gid="task.gid"
           >
@@ -1123,10 +1127,10 @@ onUnmounted(() => {
               </p>
             </div>
 
-            <div class="flex shrink-0 items-center gap-0.5">
+            <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
               <button
                 v-if="task.status === 'active' || task.status === 'waiting' || task.status === 'paused'"
-                class="rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink disabled:opacity-40"
+                class="grid size-11 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated disabled:opacity-40"
                 :disabled="busyGid === task.gid"
                 :title="t(task.status === 'paused' ? 'downloads.actions.resume' : 'downloads.actions.pause')"
                 @click="togglePause(task)"
@@ -1135,14 +1139,14 @@ onUnmounted(() => {
               </button>
               <button
                 v-else
-                class="rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover:text-ink"
+                class="grid size-11 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated"
                 :title="t('downloads.actions.copyPath')"
                 @click="copyPath(task)"
               >
                 <AppIcon name="copy" :size="13" />
               </button>
               <button
-                class="rounded-md p-1.5 text-muted transition-colors hover:bg-elevated hover-danger disabled:opacity-40"
+                class="ml-1 grid size-11 shrink-0 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover-danger active:bg-elevated disabled:opacity-40"
                 :disabled="busyGid === task.gid"
                 :title="t('downloads.actions.remove')"
                 @click="askRemove(task)"
@@ -1165,6 +1169,24 @@ onUnmounted(() => {
         {{ error }}
       </p>
     </template>
+
+    <!-- 移动端新建下载 FAB：主操作放拇指区，随播放条/底部 Tab 自动上移 -->
+    <button
+      v-if="view === 'tasks' && enabled"
+      type="button"
+      class="fixed right-4 z-30 grid size-14 place-items-center rounded-full bg-accent text-white shadow-lg shadow-black/30 transition-transform active:scale-95 md:hidden"
+      :style="{
+        bottom: currentTrack
+          ? 'calc(var(--tabbar-h) + 6.5rem)'
+          : 'calc(var(--tabbar-h) + 1rem)',
+      }"
+      :title="t('downloads.add')"
+      :aria-label="t('downloads.add')"
+      data-testid="download-add-fab"
+      @click="openAdd"
+    >
+      <AppIcon name="plus" :size="24" />
+    </button>
 
     <!-- ================= 新建下载 ================= -->
     <Teleport to="body">
@@ -1278,7 +1300,7 @@ onUnmounted(() => {
 
           <p v-if="addError" class="mt-3 text-xs fg-danger">{{ addError }}</p>
 
-          <div class="mt-5 flex justify-end gap-2">
+          <div class="modal-actions mt-5">
             <button
               class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               @click="addOpen = false"
@@ -1335,7 +1357,7 @@ onUnmounted(() => {
             {{ t('downloads.remove.warning') }}
           </p>
 
-          <div class="mt-4 flex justify-end gap-2">
+          <div class="modal-actions mt-4">
             <button
               class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink disabled:opacity-40"
               :disabled="removeBusy"
@@ -1380,7 +1402,7 @@ onUnmounted(() => {
                 {{ t(part) }}
               </li>
             </ul>
-            <div class="mt-4 flex items-center justify-end gap-2">
+            <div class="modal-actions mt-4">
               <button
                 class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
                 data-testid="download-unsaved-stay"

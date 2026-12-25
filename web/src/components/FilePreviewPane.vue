@@ -127,7 +127,10 @@ defineExpose({ load })
 
 <template>
   <div class="flex min-w-0 flex-1 flex-col">
-    <header class="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3">
+    <header
+      class="flex min-h-11 shrink-0 items-center gap-2 border-b border-line bg-panel px-3"
+      style="padding-top: env(safe-area-inset-top, 0px)"
+    >
       <button
         class="touch-chip flex items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink"
         @click="emit('close')"

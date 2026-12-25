@@ -1988,9 +1988,9 @@ useEventListener(window, 'keydown', onKey)
 </script>
 
 <template>
-  <section class="flex h-full min-h-0 flex-col">
+  <section class="mobile-tappable flex h-full min-h-0 flex-col">
     <!-- 顶部：照片子视图 + 控制区 -->
-    <header class="flex shrink-0 flex-wrap items-center gap-4 border-b border-line px-4 py-2 md:px-6">
+    <header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2 md:gap-4 md:px-6">
       <!-- 照片库双视图（设计文档 3.4.3）：[时间线]（默认）与 [文件夹]，两个平级视图缺一不可 -->
       <div
         v-if="tab === 'photos'"
@@ -2098,7 +2098,7 @@ useEventListener(window, 'keydown', onKey)
         </span>
         <!-- 重新扫描（v4.9.2）：以前塞在「更多」里，改完挂载点根本找不到入口 -->
         <button
-          class="grid size-8 place-items-center rounded-lg transition-colors hover:bg-elevated hover:text-ink disabled:opacity-50"
+          class="touch-target -mr-2 grid size-10 place-items-center rounded-lg transition-colors hover:bg-elevated hover:text-ink active:bg-elevated disabled:opacity-50 md:mr-0 md:size-8"
           :title="t('gallery.toolbar.rescan')"
           :disabled="refreshing"
           data-testid="gallery-rescan"
@@ -3036,7 +3036,7 @@ useEventListener(window, 'keydown', onKey)
                   <AppIcon name="audio" :size="26" />
                 </span>
                 <span
-                  class="absolute right-2 bottom-2 grid size-9 place-items-center rounded-full bg-accent text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  class="absolute right-2 bottom-2 grid size-10 place-items-center rounded-full bg-accent text-white opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100"
                 >
                   <AppIcon name="playSolid" :size="14" />
                 </span>

@@ -1,10 +1,13 @@
 {
-  "greeting": "Welcome back",
   "status": "All systems operational, media engine ready.",
   "entries": {
     "files": {
       "title": "Files",
       "desc": "Mounts · Editing · WebDAV"
+    },
+    "downloads": {
+      "title": "Download engine",
+      "desc": "BT / HTTP · Tracker subscriptions"
     },
     "photos": {
       "title": "Media gallery",

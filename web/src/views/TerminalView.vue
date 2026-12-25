@@ -267,19 +267,20 @@ const statusTone: Record<TerminalStatus, string> = {
   <!-- 外壳（标签栏/键盘/状态栏）跟随全局主题；只有 xterm 渲染区恒为深色（v2.7.0 3.3.5 / 8.4.4） -->
   <section
     ref="shell"
-    class="relative flex h-full min-h-0 flex-col bg-panel text-ink"
+    class="mobile-tappable relative flex h-full min-h-0 flex-col bg-panel text-ink"
     :style="shellStyle"
   >
     <!-- 标签栏 -->
     <header
-      class="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-panel px-2"
+      class="flex min-h-12 shrink-0 items-center gap-1 border-b border-line bg-panel px-2 md:h-10 md:min-h-0"
+      style="padding-top: env(safe-area-inset-top, 0px)"
     >
       <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         <button
           v-for="tab in tabs"
           :key="tab.id"
           type="button"
-          class="group flex shrink-0 items-center gap-2 rounded-t-md border-t-2 px-3 py-1.5 text-xs transition-colors"
+          class="group flex min-h-11 shrink-0 items-center gap-2 rounded-t-md border-t-2 px-2.5 py-2 text-xs transition-colors md:min-h-0 md:px-3 md:py-1.5"
           :class="
             tab.id === activeId
               ? 'border-accent bg-elevated text-ink'
@@ -292,7 +293,7 @@ const statusTone: Record<TerminalStatus, string> = {
           <AppIcon name="terminal" :size="13" />
           <span class="max-w-[140px] truncate">{{ tab.title }}</span>
           <span
-            class="ml-1 rounded px-1 text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100"
+            class="ml-0.5 grid size-9 shrink-0 place-items-center rounded text-[14px] text-muted opacity-100 transition-opacity active:bg-elevated md:ml-1 md:size-auto md:px-1 md:text-[11px] md:opacity-0 md:group-hover:opacity-100"
             role="button"
             :title="t('terminal.tabs.close')"
             @click.stop="closeTab(tab.id)"
@@ -303,7 +304,7 @@ const statusTone: Record<TerminalStatus, string> = {
         <!-- 新建按钮紧跟最后一个标签页（v2.9），不再孤零零挂在工具栏最右端 -->
         <button
           type="button"
-          class="grid size-6 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+          class="grid size-11 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:size-6"
           :title="t('terminal.tabs.new')"
           @click="newTab()"
         >
@@ -314,7 +315,7 @@ const statusTone: Record<TerminalStatus, string> = {
       <!-- 纯净模式（设计文档 3.3.7）：profile 死循环/严重报错时的救急开关 -->
       <button
         type="button"
-        class="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] transition-colors"
+        class="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded px-2 text-xs transition-colors md:h-7 md:min-w-0 md:px-1.5 md:text-[11px]"
         :class="
           active?.noProfile
             ? 'bg-accent-soft text-accent'
@@ -343,7 +344,7 @@ const statusTone: Record<TerminalStatus, string> = {
       <!-- 活动会话：并发打满 / 有断线残留时的逃生口（设计文档 3.3.6） -->
       <button
         type="button"
-        class="flex h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[11px] text-muted transition-colors hover:bg-elevated hover:text-ink"
+        class="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded px-2 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:h-7 md:min-w-0 md:px-1.5 md:text-[11px]"
         :title="t('terminal.sessions.title')"
         @click="openSessions"
       >
@@ -353,11 +354,11 @@ const statusTone: Record<TerminalStatus, string> = {
 
       <button
         type="button"
-        class="grid size-7 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink md:hidden"
+        class="grid size-11 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:hidden"
         :title="t('terminal.tabs.toggleKeys')"
         @click="showKeys = !showKeys"
       >
-        <AppIcon name="menu" :size="15" />
+        <AppIcon name="grid" :size="16" />
       </button>
     </header>
 
@@ -368,7 +369,7 @@ const statusTone: Record<TerminalStatus, string> = {
           <p class="text-sm text-muted">{{ t('terminal.empty.title') }}</p>
           <p class="mt-1 text-xs text-muted opacity-80">{{ t('terminal.empty.hint') }}</p>
           <button
-            class="mt-4 rounded-md bg-accent px-4 py-2 text-xs text-white hover:opacity-90"
+            class="mt-4 min-h-12 rounded-lg bg-accent px-5 py-3 text-sm text-white hover:opacity-90"
             @click="newTab()"
           >
             {{ t('terminal.empty.action') }}
@@ -409,7 +410,7 @@ const statusTone: Record<TerminalStatus, string> = {
       v-if="showKeys && tabs.length > 0"
       class="flex shrink-0 flex-col border-t border-line bg-panel md:hidden"
       style="
-        height: calc(72px + env(safe-area-inset-bottom, 0px));
+        height: calc(96px + env(safe-area-inset-bottom, 0px));
         padding-bottom: env(safe-area-inset-bottom, 0px);
       "
       data-testid="term-keypad"
@@ -478,11 +479,11 @@ const statusTone: Record<TerminalStatus, string> = {
     <!-- 活动会话面板（设计文档 3.3.6）：并发打满或断线残留时踢掉占用者 -->
     <div
       v-if="showSessions"
-      class="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+      class="fixed inset-0 z-50 grid place-items-center modal-overlay bg-black/50 p-4"
       @click.self="showSessions = false"
     >
       <div
-        class="flex max-h-[70vh] w-full max-w-md flex-col rounded-2xl border border-line bg-panel p-5 shadow-xl"
+        class="modal-card flex max-h-[70vh] w-full max-w-md flex-col rounded-2xl border border-line bg-panel p-5 shadow-xl"
       >
         <div class="flex items-start justify-between gap-3">
           <div class="min-w-0">
@@ -498,7 +499,7 @@ const statusTone: Record<TerminalStatus, string> = {
           </div>
           <button
             type="button"
-            class="grid size-7 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+            class="grid size-11 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated"
             :title="t('terminal.sessions.refresh')"
             @click="refreshSessions"
           >
@@ -537,7 +538,7 @@ const statusTone: Record<TerminalStatus, string> = {
               </span>
               <button
                 type="button"
-                class="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-panel hover:text-ink"
+                class="grid min-h-11 shrink-0 place-items-center rounded px-3 text-xs text-muted transition-colors hover:bg-panel hover:text-ink active:bg-panel md:min-h-0 md:px-1.5 md:py-0.5 md:text-[11px]"
                 :title="t('terminal.sessions.closeTitle')"
                 @click="closeSession(session)"
               >
@@ -553,7 +554,7 @@ const statusTone: Record<TerminalStatus, string> = {
           </li>
         </ul>
 
-        <div class="mt-4 flex justify-end">
+        <div class="modal-actions mt-4">
           <button
             type="button"
             class="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
@@ -584,7 +585,7 @@ const statusTone: Record<TerminalStatus, string> = {
   border-right: 1px solid var(--border-color);
   color: var(--text-main);
   font-family: var(--font-app-mono);
-  font-size: 12px;
+  font-size: 13px;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;

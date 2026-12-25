@@ -612,7 +612,7 @@ defineExpose({ openRename, openTransfer, openDelete, openStat, showResult, isOpe
         />
       </label>
       <p v-if="renameDialog.error" class="mt-3 text-xs fg-danger">{{ renameDialog.error }}</p>
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="modal-actions mt-5">
         <button
           class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
           @click="renameDialog = null"
@@ -760,7 +760,7 @@ defineExpose({ openRename, openTransfer, openDelete, openStat, showResult, isOpe
       <p v-if="transferDialog.error" class="mt-3 text-xs fg-danger">
         {{ transferDialog.error }}
       </p>
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="modal-actions mt-5">
         <button
           class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
           @click="transferDialog = null"
@@ -824,7 +824,7 @@ defineExpose({ openRename, openTransfer, openDelete, openStat, showResult, isOpe
           </li>
         </ul>
       </template>
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="modal-actions mt-5">
         <!-- 只有全部是阻塞项时才给「忽略并继续」，否则用户会连能重试的一起丢掉 -->
         <button
           v-if="!resultDialog.failures.some(canRetry)"
@@ -913,7 +913,7 @@ defineExpose({ openRename, openTransfer, openDelete, openStat, showResult, isOpe
         <span class="mt-1 block text-[11px] text-muted">{{ t('files.delete.confirmNameHint') }}</span>
       </label>
       <p v-if="deleteError" class="mt-3 text-xs fg-danger">{{ deleteError }}</p>
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="modal-actions mt-5">
         <button
           class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
           @click="closeDelete"

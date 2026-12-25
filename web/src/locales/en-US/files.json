@@ -28,6 +28,7 @@
     "search": "Search",
     "searching": "Searching…",
     "clearSearch": "Clear search",
+    "viewLabel": "View",
     "viewNext": "Switch view (tap for: {view})",
     "view": {
       "list": "List view",
@@ -284,7 +285,12 @@
     "downloadConfirm": "Pack {count} items into one ZIP",
     "downloadHint": "Folders are packed with everything inside; large selections take a while before the first byte",
     "toggle": "Select this item",
-    "all": "Select all"
+    "mode": "Select",
+    "all": "Select all",
+    "clearAll": "Clear all"
+  },
+  "sheet": {
+    "quickTitle": "Upload & create"
   },
   "sort": {
     "label": "Sort",

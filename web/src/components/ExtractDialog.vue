@@ -137,10 +137,13 @@ defineExpose({ open, isOpen })
           :placeholder="t('files.extract.folderPlaceholder')"
           class="mt-1 w-full rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-ink outline-none focus:border-accent disabled:opacity-50"
           data-testid="extract-folder"
+          autocapitalize="none"
+          autocorrect="off"
+          spellcheck="false"
           @keydown.enter="submit"
         />
       </label>
-      <label class="mt-2 flex items-center gap-2 text-[12px] text-muted">
+      <label class="mt-2 flex min-h-11 items-center gap-2.5 text-sm text-muted">
         <input v-model="direct" type="checkbox" :disabled="busy" class="accent-accent" />
         {{ t('files.extract.direct') }}
       </label>
@@ -163,7 +166,7 @@ defineExpose({ open, isOpen })
       <p class="mt-2 text-[11px] leading-relaxed text-muted">{{ t('files.extract.formats') }}</p>
       <p v-if="error" class="mt-3 break-words text-xs fg-danger">{{ error }}</p>
 
-      <div class="mt-5 flex justify-end gap-2">
+      <div class="modal-actions mt-5">
         <button
           class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink disabled:opacity-50"
           :disabled="busy"

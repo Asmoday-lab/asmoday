@@ -1010,7 +1010,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="mx-auto w-full max-w-6xl px-4 py-6 md:px-8 md:py-10">
+  <section class="mobile-tappable mx-auto w-full max-w-6xl px-4 py-5 md:px-8 md:py-10">
     <div class="md:flex md:items-start md:gap-8">
       <!-- 分区导航（v4.4.11 重排）：桌面左侧竖排常驻，移动端横向滑动 -->
       <nav class="mb-5 md:sticky md:top-8 md:mb-0 md:w-44 md:shrink-0">
@@ -1021,7 +1021,7 @@ onBeforeUnmount(() => {
             v-for="item in tabs"
             :key="item.key"
             :data-testid="`settings-tab-${item.key}`"
-            class="flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm transition-colors md:w-full"
+            class="flex min-h-11 shrink-0 items-center gap-2 rounded-lg px-4 py-2 text-sm transition-colors md:min-h-0 md:w-full md:px-3"
             :class="
               tab === item.key
                 ? 'bg-accent-soft font-medium text-accent'
@@ -1063,7 +1063,7 @@ onBeforeUnmount(() => {
 
     <!-- ================= 通用 ================= -->
     <div v-if="tab === 'general'" class="space-y-6">
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4">
           <p class="text-sm font-semibold text-ink">{{ t('settings.general.appearance') }}</p>
           <p class="mt-0.5 text-[12px] text-muted">{{ t('settings.general.languageHint') }}</p>
@@ -1099,7 +1099,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4 flex items-center justify-between gap-3">
           <p class="text-sm font-semibold text-ink">{{ t('settings.general.overview') }}</p>
           <button class="shrink-0 text-[12px] text-accent hover:underline" @click="tab = 'advanced'">
@@ -1135,7 +1135,7 @@ onBeforeUnmount(() => {
 
     <!-- ================= 媒体 ================= -->
     <div v-else-if="tab === 'media'" class="space-y-6">
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4 flex items-center justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-ink">{{ t('settings.media.cache') }}</p>
@@ -1183,7 +1183,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 预生成缩略图（v4.9.11）：一次性把常用区渲好，之后浏览直接命中本地缓存 -->
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4 flex items-center justify-between gap-3">
           <div>
             <p class="text-sm font-semibold text-ink">{{ t('settings.media.preheat') }}</p>
@@ -1224,7 +1224,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 外部媒体工具：FFmpeg 路径，填了就用填的 -->
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4">
           <div class="flex flex-wrap items-center gap-2">
             <p class="text-sm font-semibold text-ink">{{ t('settings.media.tool') }}</p>
@@ -1269,7 +1269,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 上传设置（数据库权威）：分块大小与失败重试次数，保存后热生效 -->
-      <div class="rounded-xl border border-line p-6" data-testid="upload-settings">
+      <div class="rounded-xl border border-line p-4 sm:p-6" data-testid="upload-settings">
         <div class="mb-4">
           <p class="text-sm font-semibold text-ink">{{ t('settings.media.upload') }}</p>
           <p class="mt-0.5 text-[12px] text-muted">{{ t('settings.media.uploadHint') }}</p>
@@ -1354,7 +1354,7 @@ onBeforeUnmount(() => {
            xl 以下回落单列——密码三连框在 2×400px 里会被挤扁。 -->
       <div class="grid gap-6 xl:grid-cols-2 xl:items-start">
       <div class="space-y-6">
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4">
           <p class="text-sm font-semibold text-ink">{{ t('settings.security.password') }}</p>
           <p class="mt-0.5 text-[12px] text-muted">{{ t('settings.security.hint') }}</p>
@@ -1387,7 +1387,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="mb-4 flex items-center gap-2">
           <p class="text-sm font-semibold text-ink">{{ t('settings.security.totp') }}</p>
           <span
@@ -1481,7 +1481,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
             <p class="text-sm font-semibold text-ink">
@@ -1526,7 +1526,7 @@ onBeforeUnmount(() => {
 
       <div class="space-y-6">
       <!-- WebDAV 令牌 -->
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <p class="mb-3 text-sm font-semibold text-ink">
           {{ t('settings.security.davUrl') }}
         </p>
@@ -1572,7 +1572,7 @@ onBeforeUnmount(() => {
         <p class="text-[12px] leading-relaxed text-muted">{{ t('settings.security.davHint') }}</p>
       </div>
 
-      <div class="rounded-xl border border-line p-6">
+      <div class="rounded-xl border border-line p-4 sm:p-6">
         <p class="mb-4 text-sm font-semibold text-ink">
           {{ t('settings.security.createToken') }}
         </p>
@@ -1733,7 +1733,7 @@ onBeforeUnmount(() => {
 
       <!-- 表单模式 -->
       <div v-if="configMode === 'form' && draft" class="space-y-6">
-        <div class="rounded-xl border border-line p-6">
+        <div class="rounded-xl border border-line p-4 sm:p-6">
           <div class="mb-4">
             <p class="text-sm font-semibold text-ink">{{ t('settings.advanced.server') }}</p>
             <p class="mt-0.5 text-[12px] text-muted">{{ t('settings.advanced.portHint') }}</p>
@@ -1768,7 +1768,7 @@ onBeforeUnmount(() => {
           {{ t('settings.advanced.protected') }}
         </p>
 
-        <div class="rounded-xl border border-line p-6">
+        <div class="rounded-xl border border-line p-4 sm:p-6">
           <div class="mb-4 flex items-center justify-between">
             <p class="text-sm font-semibold text-ink">
               {{ t('settings.advanced.mounts') }}
@@ -1823,7 +1823,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="rounded-xl border border-line p-6">
+        <div class="rounded-xl border border-line p-4 sm:p-6">
           <div class="mb-4 flex items-center justify-between">
             <p class="text-sm font-semibold text-ink">
               {{ t('settings.advanced.services') }}

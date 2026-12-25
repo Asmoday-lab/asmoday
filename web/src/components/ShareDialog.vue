@@ -93,7 +93,10 @@ async function copyLink() {
               :value="form.password"
               type="text"
               :placeholder="t('files.share.passwordPlaceholder')"
-              class="mt-1 w-full rounded-lg border border-line bg-elevated px-3 py-2 text-xs text-ink outline-none focus:border-accent"
+              class="mt-1 w-full rounded-lg border border-line bg-elevated px-3 py-2.5 text-sm text-ink outline-none focus:border-accent"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
               @input="onPasswordInput"
             />
           </label>
@@ -111,14 +114,14 @@ async function copyLink() {
             </select>
           </label>
 
-          <label class="mt-3 flex items-center gap-2 text-xs text-ink">
+          <label class="mt-3 flex min-h-11 items-center gap-2.5 text-sm text-ink">
             <input v-model="form.allowDownload" type="checkbox" class="accent-[var(--accent)]" />
             {{ t('files.share.allowDownload') }}
           </label>
 
           <p v-if="error" class="mt-3 text-xs fg-danger">{{ error }}</p>
 
-          <div class="mt-5 flex justify-end gap-2">
+          <div class="modal-actions mt-5">
             <button
               class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               @click="closeShare()"
@@ -144,7 +147,7 @@ async function copyLink() {
             {{ result.url }}
           </div>
           <p class="mt-2 text-[12px] text-muted">{{ t('files.share.hint') }}</p>
-          <div class="mt-4 flex justify-end gap-2">
+          <div class="modal-actions mt-4">
             <button
               class="rounded-lg border border-line px-3 py-1.5 text-xs text-muted transition-colors hover:text-ink"
               @click="closeShare()"

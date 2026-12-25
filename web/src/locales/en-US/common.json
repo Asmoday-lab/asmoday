@@ -1,4 +1,10 @@
 {
+  "tab": {
+    "portal": "Home",
+    "files": "Files",
+    "downloads": "Downloads",
+    "media": "Media"
+  },
   "nav": {
     "portal": "Dashboard",
     "files": "Files",

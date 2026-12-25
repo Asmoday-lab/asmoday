@@ -10,6 +10,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import AppIcon from './AppIcon.vue'
 import type { IconName } from './icons'
 import { authApi } from '../api/auth'
+import { useUploadQueue } from '../composables/useUploadQueue'
 
 const props = defineProps<{
   open: boolean
@@ -19,6 +20,18 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
 const router = useRouter()
+const uploadQueue = useUploadQueue()
+
+/** 移动端抽屉底部的退出入口（手机上隐藏了全局顶栏时仍能退出登录） */
+async function logoutFromDrawer() {
+  emit('close')
+  uploadQueue.abortAll()
+  try {
+    await authApi.logout()
+  } finally {
+    await router.replace('/login')
+  }
+}
 
 interface NavItem {
   to: string
@@ -90,7 +103,7 @@ const asideClass = computed(() => [
 ])
 
 const itemClass = (to: string) => [
-  'flex items-center rounded-lg px-3 py-2.5 text-sm transition-colors',
+  'flex min-h-12 items-center rounded-lg px-3 py-2.5 text-[15px] transition-colors active:bg-elevated md:min-h-0 md:text-sm',
   collapsed.value ? 'md:justify-center md:px-0' : '',
   isActive(to)
     ? 'bg-accent-soft font-medium text-accent'
@@ -99,7 +112,7 @@ const itemClass = (to: string) => [
 </script>
 
 <template>
-  <aside :class="asideClass">
+  <aside :class="asideClass" style="padding-top: env(safe-area-inset-top, 0px)">
     <!-- 品牌 + 折叠按钮 -->
     <div
       class="flex h-16 shrink-0 cursor-pointer items-center border-b border-line px-4"
@@ -124,11 +137,11 @@ const itemClass = (to: string) => [
         <AppIcon name="collapse" :size="15" />
       </button>
       <button
-        class="ml-auto text-muted transition-colors hover:text-ink md:hidden"
+        class="-mr-2 ml-auto grid size-11 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink md:hidden"
         :aria-label="t('common.sidebar.closeMenu')"
         @click.stop="emit('close')"
       >
-        <AppIcon name="close" :size="18" />
+        <AppIcon name="close" :size="20" />
       </button>
     </div>
 
@@ -175,6 +188,7 @@ const itemClass = (to: string) => [
     <div
       class="shrink-0 border-t border-line px-4 py-3"
       :class="collapsed ? 'md:grid md:place-items-center md:px-0' : ''"
+      style="padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px))"
     >
       <RouterLink
         to="/ecosystem"
@@ -189,6 +203,16 @@ const itemClass = (to: string) => [
       <p v-if="!collapsed" class="mt-1 text-[11px] text-muted/70">
         v{{ authApi.status.value.version ?? 'dev' }} · {{ t('common.sidebar.poweredBy') }}
       </p>
+      <!-- 手机抽屉底部：退出登录（顶栏在文件管理等页面隐藏后仍可达） -->
+      <button
+        type="button"
+        class="mt-3 flex min-h-12 w-full items-center gap-2 rounded-lg border border-line px-3 text-sm text-muted transition-colors active:bg-elevated md:hidden"
+        data-testid="drawer-logout"
+        @click="logoutFromDrawer"
+      >
+        <AppIcon name="lock" :size="16" />
+        {{ t('common.account.logout') }}
+      </button>
     </div>
   </aside>
 </template>

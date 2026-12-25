@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
- * 全局布局：PC 固定 240px 侧边栏 + 顶栏；移动端侧边栏收为抽屉。
+ * 全局布局：PC 固定 240px 侧边栏 + 顶栏；移动端固定四个底部 Tab（其余入口在聚合主页）。
  * 登录页（meta.public）走独立整页布局。
  * 另挂：全局音乐播放条（跨页面常驻）与一次性密码强制改密弹窗。
  */
-import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, onScopeDispose, reactive, ref, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import AppIcon from './components/AppIcon.vue'
@@ -36,9 +37,12 @@ const themeOptions: { key: ThemeMode; label: string }[] = [
 function pickTheme(next: ThemeMode) {
   setTheme(next)
   accountOpen.value = false
+  accountSheetOpen.value = false
 }
 
-const drawerOpen = ref(false)
+const isMobile = useMediaQuery('(max-width: 767.98px)')
+/** 移动端账号 / 主题面板 */
+const accountSheetOpen = ref(false)
 const accountOpen = ref(false)
 
 /**
@@ -85,13 +89,79 @@ onScopeDispose(() => {
   window.removeEventListener('blur', closeAccountOnBlur)
 })
 
-// 移动端抽屉与账号菜单也是一层历史：按返回先收起它，而不是直接退出当前页面
-useBackClose(computed(() => drawerOpen.value || accountOpen.value), () => {
-  drawerOpen.value = false
+// 移动端账号面板与桌面账号菜单也是一层历史：按返回先收起它们，而不是直接退出当前页面
+useBackClose(computed(() => accountOpen.value || accountSheetOpen.value), () => {
   accountOpen.value = false
+  accountSheetOpen.value = false
 })
 
 const isPublic = computed(() => route.meta.public === true)
+
+/** 移动端页面自带顶栏的页面（文件管理 / 终端）：隐藏全局顶栏 */
+const mobileBare = computed(() => route.meta.mobileBare === true)
+
+/**
+ * 底部 Tab：只留四个高频主入口（主页 / 文件 / 下载 / 媒体）。
+ * 其余二级入口（终端、影视库、音乐库、分享、设置、生态）都在聚合主页，手机不再需要「更多」。
+ */
+const mobileTabs = computed(() => [
+  {
+    key: 'portal',
+    to: '/',
+    label: 'common.tab.portal',
+    icon: 'home' as const,
+    active: route.path === '/',
+  },
+  {
+    key: 'files',
+    to: '/files',
+    label: 'common.tab.files',
+    icon: 'folder' as const,
+    active: route.path.startsWith('/files'),
+  },
+  {
+    key: 'downloads',
+    to: '/downloads',
+    label: 'common.tab.downloads',
+    icon: 'download' as const,
+    active: route.path.startsWith('/downloads'),
+  },
+  {
+    key: 'media',
+    to: '/photos',
+    label: 'common.tab.media',
+    icon: 'gallery' as const,
+    active: ['/photos', '/cinema', '/music', '/gallery'].some((path) => route.path.startsWith(path)),
+  },
+])
+/**
+ * 软键盘避让：把 visualViewport 与布局视口的差值写进 --kb-inset。
+ * 贴底弹层（modal-overlay）据此整体抬到键盘上方，输入框与主按钮不会被盖住。
+ */
+function syncKeyboardInset() {
+  const viewport = window.visualViewport
+  if (!viewport) return
+  const hidden = Math.round(window.innerHeight - viewport.height - viewport.offsetTop)
+  const keyboard =
+    hidden > 100 && Math.abs(viewport.scale - 1) < 0.02 ? Math.max(0, hidden) : 0
+  document.documentElement.style.setProperty('--kb-inset', `${keyboard}px`)
+}
+
+onMounted(() => {
+  window.visualViewport?.addEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.addEventListener('scroll', syncKeyboardInset)
+  window.addEventListener('resize', syncKeyboardInset)
+  window.addEventListener('orientationchange', syncKeyboardInset)
+  syncKeyboardInset()
+})
+
+onBeforeUnmount(() => {
+  window.visualViewport?.removeEventListener('resize', syncKeyboardInset)
+  window.visualViewport?.removeEventListener('scroll', syncKeyboardInset)
+  window.removeEventListener('resize', syncKeyboardInset)
+  window.removeEventListener('orientationchange', syncKeyboardInset)
+  document.documentElement.style.removeProperty('--kb-inset')
+})
 const mustChangePassword = computed(
   () => authApi.isAuthenticated.value && authApi.status.value.must_change_password === true,
 )
@@ -123,12 +193,12 @@ async function submitPasswordChange() {
   }
 }
 
-// 路由切换时收起抽屉与账号菜单
+// 路由切换时收起账号菜单
 watch(
   () => route.fullPath,
   () => {
-    drawerOpen.value = false
     accountOpen.value = false
+    accountSheetOpen.value = false
   },
 )
 
@@ -144,6 +214,7 @@ watch(
 
 async function logout() {
   accountOpen.value = false
+  accountSheetOpen.value = false
   // 登出即放弃未完成的上传（先取消再清会话，避免退出后还挂着 401 的失败任务）
   uploadQueue.abortAll()
   try {
@@ -172,10 +243,11 @@ const fullHeightSurface = computed(() => route.meta.fullHeight === true)
 const playerSpace = computed(() => {
   if (!currentTrack.value) return ''
   const docked = player.state.barStyle === 'classic'
+  // 手机端经典条因触控进度条加高到约 96px（6rem），预留 6.25rem 才不会压住页面最后一行
   if (fullHeightSurface.value) {
-    return docked ? 'pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-0' : 'pb-24 lg:pb-0'
+    return docked ? 'pb-[calc(6.25rem+env(safe-area-inset-bottom,0px))] lg:pb-0' : 'pb-24 lg:pb-0'
   }
-  return docked ? 'pb-[calc(5rem+env(safe-area-inset-bottom,0px))] lg:pb-[132px]' : 'pb-24'
+  return docked ? 'pb-[calc(6.25rem+env(safe-area-inset-bottom,0px))] lg:pb-[132px]' : 'pb-24'
 })
 </script>
 
@@ -183,31 +255,17 @@ const playerSpace = computed(() => {
   <RouterView v-if="isPublic" />
 
   <div v-else class="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
-    <!-- 移动端抽屉遮罩 -->
-    <Transition name="fade">
-      <div
-        v-if="drawerOpen"
-        class="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm md:hidden"
-        @click="drawerOpen = false"
-      />
-    </Transition>
+    <!-- 移动端不再使用左侧抽屉：二级入口都放在聚合主页，底部只留四个主 Tab -->
+    <AppSidebar :open="false" />
 
-    <AppSidebar :open="drawerOpen" @close="drawerOpen = false" />
-
-    <main class="flex min-w-0 flex-1 flex-col">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+    <main class="flex min-h-0 min-w-0 flex-1 flex-col">
       <!-- 顶栏让出刘海/灵动岛：viewport-fit=cover 之后 env() 才有值（设计文档 8.6） -->
       <header
-        class="relative flex min-h-14 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 md:px-6"
+        class="relative min-h-14 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 md:flex md:px-6"
+        :class="mobileBare ? 'hidden' : 'flex'"
         style="padding-top: env(safe-area-inset-top, 0px)"
       >
-        <button
-          class="-ml-1 grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-elevated hover:text-ink md:hidden"
-          :aria-label="t('common.sidebar.openMenu')"
-          @click="drawerOpen = true"
-        >
-          <AppIcon name="menu" :size="19" />
-        </button>
-
         <div class="min-w-0 flex-1">
           <!-- 自带路径条的页面（文件管理）不再挂「Home > 页面名」：两条 A > B 叠在一起时
                用户分不清该点哪个（设计文档 8.6），这里只留页面名当标题 -->
@@ -225,15 +283,16 @@ const playerSpace = computed(() => {
 
         <div ref="accountWrap" class="relative">
           <button
-            class="grid size-8 place-items-center rounded-full bg-accent text-xs font-semibold text-white"
+            class="grid size-11 place-items-center rounded-full bg-accent text-sm font-semibold text-white md:size-8 md:text-xs"
             :title="t('common.account.label')"
-            @click="accountOpen = !accountOpen"
+            data-testid="account-button"
+            @click="isMobile ? (accountSheetOpen = true) : (accountOpen = !accountOpen)"
           >
             A
           </button>
 
           <div
-            v-if="accountOpen"
+            v-if="accountOpen && !isMobile"
             class="absolute right-0 z-50 mt-2 w-48 overflow-hidden rounded-lg border border-line bg-panel py-1 shadow-xl"
             data-testid="account-menu"
           >
@@ -250,7 +309,7 @@ const playerSpace = computed(() => {
             <button
               v-for="option in themeOptions"
               :key="option.key"
-              class="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink transition-colors hover:bg-elevated"
+              class="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-sm text-ink transition-colors hover:bg-elevated md:min-h-0 md:text-xs"
               :data-testid="`theme-${option.key}`"
               @click="pickTheme(option.key)"
             >
@@ -269,7 +328,7 @@ const playerSpace = computed(() => {
 
             <div class="my-1 border-t border-line" />
             <button
-              class="flex w-full items-center gap-2 px-3 py-2 text-xs text-ink transition-colors hover:bg-elevated"
+              class="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-sm text-ink transition-colors hover:bg-elevated md:min-h-0 md:text-xs"
               @click="logout"
             >
               <AppIcon name="lock" :size="13" />
@@ -293,6 +352,26 @@ const playerSpace = computed(() => {
       </div>
     </main>
 
+    <!-- 移动端底部主导航：四个高频主入口常驻（含终端页），拇指热区；其余入口在聚合主页 -->
+    <nav
+      class="flex shrink-0 items-stretch border-t border-line bg-panel/95 backdrop-blur-xl md:hidden"
+      style="padding-bottom: env(safe-area-inset-bottom, 0px)"
+      data-testid="mobile-tabbar"
+    >
+      <RouterLink
+        v-for="tab in mobileTabs"
+        :key="tab.key"
+        :to="tab.to"
+        class="flex min-h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] leading-none transition-colors active:bg-elevated/60"
+        :class="tab.active ? 'text-accent' : 'text-muted'"
+        :data-tab="tab.key"
+      >
+        <AppIcon :name="tab.icon" :size="20" />
+        <span>{{ t(tab.label) }}</span>
+      </RouterLink>
+    </nav>
+    </div>
+
     <!-- 全局音乐播放条（跨页面常驻） -->
     <MusicBar />
 
@@ -304,6 +383,71 @@ const playerSpace = computed(() => {
 
     <!-- 全局分享弹窗（单实例；文件右键与各媒体库共用） -->
     <ShareDialog />
+
+    <!-- 移动端账号 / 主题底部面板（桌面仍是右上角下拉菜单） -->
+    <div
+      v-if="accountSheetOpen"
+      class="fixed inset-0 z-[85] grid place-items-center modal-overlay bg-black/50 md:hidden"
+      data-testid="mobile-account-sheet"
+      @click.self="accountSheetOpen = false"
+    >
+      <div class="modal-card w-full max-w-full rounded-t-2xl border-t border-line bg-panel shadow-2xl">
+        <div class="mx-auto mb-1 h-1 w-9 rounded-full bg-line" />
+        <div class="flex items-center gap-2 px-4 pb-2">
+          <div class="grid size-9 place-items-center rounded-full bg-accent text-sm font-semibold text-white">
+            A
+          </div>
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-base font-medium text-ink">Asmoday</p>
+            <p class="truncate text-[11px] text-muted">
+              v{{ authApi.status.value.version ?? 'dev' }}
+            </p>
+          </div>
+          <button
+            type="button"
+            class="grid size-11 shrink-0 place-items-center rounded-lg text-muted active:bg-elevated"
+            :aria-label="t('common.action.close')"
+            @click="accountSheetOpen = false"
+          >
+            <AppIcon name="close" :size="18" />
+          </button>
+        </div>
+
+        <p class="px-4 pb-1 pt-2 text-xs font-medium text-muted">
+          {{ t('common.theme.switch') }}
+        </p>
+        <div class="space-y-1 px-3">
+          <button
+            v-for="option in themeOptions"
+            :key="option.key"
+            type="button"
+            class="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-[15px] text-ink active:bg-elevated"
+            :class="themeMode === option.key ? 'bg-accent-soft text-accent' : ''"
+            :data-testid="`mobile-theme-${option.key}`"
+            @click="pickTheme(option.key)"
+          >
+            <AppIcon
+              :name="option.key === 'system' ? 'chip' : option.key === 'dark' ? 'moon' : 'sun'"
+              :size="18"
+            />
+            <span class="flex-1 text-left">{{ t(option.label) }}</span>
+            <AppIcon v-if="themeMode === option.key" name="check" :size="15" class="text-accent" />
+          </button>
+        </div>
+
+        <div class="px-4 pt-3">
+          <button
+            type="button"
+            class="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-line text-[15px] text-muted active:bg-elevated"
+            data-testid="account-sheet-logout"
+            @click="logout"
+          >
+            <AppIcon name="lock" :size="16" />
+            {{ t('common.account.logout') }}
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- 一次性密码强制改密（--init / --reset 后首登） -->
     <div v-if="mustChangePassword" class="fixed inset-0 z-[60] grid place-items-center modal-overlay bg-black/60 p-4">

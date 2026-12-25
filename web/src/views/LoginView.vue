@@ -103,15 +103,15 @@ function changeLocale(event: Event) {
 </script>
 
 <template>
-  <div class="relative flex min-h-dvh items-center justify-center bg-canvas px-4 py-10">
+  <div class="relative flex min-h-dvh items-center justify-center bg-canvas px-4 py-10" style="padding-top: calc(2.5rem + env(safe-area-inset-top, 0px)); padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px))">
     <div
       class="pointer-events-none absolute top-0 left-1/2 size-80 -translate-x-1/2 rounded-full bg-accent/20 blur-[120px]"
     />
 
-    <div class="absolute top-4 right-4 flex items-center gap-2">
+    <div class="absolute right-4 flex items-center gap-2" style="top: calc(1rem + env(safe-area-inset-top, 0px))">
       <select
         :value="locale"
-        class="rounded-lg border border-line bg-elevated px-2 py-1.5 text-[12px] text-muted outline-none focus:border-accent"
+        class="h-11 rounded-lg border border-line bg-elevated px-3 text-xs text-muted outline-none focus:border-accent"
         :aria-label="t('common.language.label')"
         @change="changeLocale"
       >
@@ -120,7 +120,7 @@ function changeLocale(event: Event) {
         </option>
       </select>
       <button
-        class="grid size-9 place-items-center rounded-lg border border-line text-muted transition-colors hover:text-ink"
+        class="grid size-11 place-items-center rounded-lg border border-line text-muted transition-colors hover:text-ink"
         :title="isDark ? t('common.theme.toLight') : t('common.theme.toDark')"
         @click="toggle"
       >
@@ -147,7 +147,7 @@ function changeLocale(event: Event) {
             <PasswordInput
               v-model="password"
               autocomplete="current-password"
-              class="w-full rounded-lg border border-line bg-elevated px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+              class="w-full rounded-lg border border-line bg-elevated px-3 py-3 text-base text-ink outline-none focus:border-accent"
               placeholder="••••••••"
             />
           </div>
@@ -177,7 +177,7 @@ function changeLocale(event: Event) {
         <button
           v-if="totpEnabled"
           type="button"
-          class="mx-auto block text-[12px] text-muted underline-offset-4 transition-colors hover:text-ink hover:underline disabled:opacity-40"
+          class="mx-auto inline-flex min-h-11 items-center justify-center px-3 text-xs text-muted underline-offset-4 transition-colors hover:text-ink hover:underline disabled:opacity-40"
           :disabled="submitting"
           data-testid="login-mode-toggle"
           @click="toggleMode"
@@ -196,7 +196,7 @@ function changeLocale(event: Event) {
           type="submit"
           :disabled="submitting"
           data-testid="login-submit"
-          class="w-full rounded-lg bg-accent py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
+          class="min-h-12 w-full rounded-lg bg-accent py-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {{ submitting ? t('auth.login.submitting') : t('auth.login.submit') }}
         </button>

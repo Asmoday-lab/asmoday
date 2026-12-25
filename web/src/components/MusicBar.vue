@@ -490,7 +490,7 @@ onBeforeUnmount(() => {
     <div
       v-if="currentTrack && expanded"
       data-testid="music-lyrics-panel"
-      class="fixed inset-x-0 bottom-[calc(84px+env(safe-area-inset-bottom,0px))] z-40 mx-auto flex h-64 w-full max-w-md flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 shadow-2xl backdrop-blur-xl lg:bottom-[calc(130px+env(safe-area-inset-bottom,0px))] lg:max-w-lg"
+      class="music-floating-panel fixed inset-x-0 bottom-[calc(84px+env(safe-area-inset-bottom,0px))] z-40 mx-auto flex h-64 w-full max-w-md flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 shadow-2xl backdrop-blur-xl lg:bottom-[calc(130px+env(safe-area-inset-bottom,0px))] lg:max-w-lg"
     >
       <div class="border-b border-line/60 px-4 py-2 text-center">
         <p class="truncate text-sm font-medium text-ink">{{ displayTitle }}</p>
@@ -522,7 +522,7 @@ onBeforeUnmount(() => {
       v-if="currentTrack && listOpen"
       data-testid="music-playlist"
       :class="drawerOffset"
-      class="fixed inset-x-0 z-30 flex h-[50vh] flex-col overflow-hidden rounded-t-2xl border border-line bg-panel/95 shadow-2xl backdrop-blur lg:inset-x-auto lg:right-4 lg:h-auto lg:max-h-[60vh] lg:w-80 lg:rounded-2xl"
+      class="music-playlist-panel fixed inset-x-0 z-30 flex h-[50vh] flex-col overflow-hidden rounded-t-2xl border border-line bg-panel/95 shadow-2xl backdrop-blur lg:inset-x-auto lg:right-4 lg:h-auto lg:max-h-[60vh] lg:w-80 lg:rounded-2xl"
     >
       <div class="flex shrink-0 items-center gap-2 border-b border-line/60 px-4 py-2.5">
         <p class="min-w-0 flex-1 truncate text-sm font-medium text-ink">
@@ -533,7 +533,7 @@ onBeforeUnmount(() => {
         </span>
         <button
           v-if="player.state.queue.length > 0"
-          class="shrink-0 rounded px-1.5 py-1 text-[12px] text-muted transition-colors hover:text-ink"
+          class="-mr-1 grid min-h-11 shrink-0 place-items-center rounded px-2 text-xs text-muted transition-colors active:bg-elevated md:min-h-0 md:py-1 md:text-[12px] md:hover:text-ink"
           @click="player.clearQueue(); listOpen = false"
         >
           {{ t('gallery.player.playlistClear') }}
@@ -547,7 +547,7 @@ onBeforeUnmount(() => {
         <button
           v-for="(track, index) in player.state.queue"
           :key="`${track.path}-${index}`"
-          class="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-elevated/60"
+          class="flex min-h-14 w-full items-center gap-2.5 px-3 py-2.5 text-left transition-colors active:bg-elevated/60 md:min-h-0 md:py-2 md:hover:bg-elevated/60"
           :class="index === player.state.index ? 'bg-elevated/40' : ''"
           @click="player.jump(index)"
         >
@@ -583,8 +583,7 @@ onBeforeUnmount(() => {
   <Transition name="slide-up">
     <div
       v-if="currentTrack && player.state.barStyle === 'classic'"
-      class="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex justify-center"
-      style="padding-bottom: env(safe-area-inset-bottom, 0px)"
+      class="music-bar-root music-classic-root pointer-events-none fixed inset-x-0 z-40 flex justify-center"
     >
       <div
         class="group/bar pointer-events-auto relative w-full border-t border-line bg-panel/95 backdrop-blur-2xl backdrop-saturate-150 lg:mb-6 lg:w-[60%] lg:min-w-[820px] lg:rounded-[20px] lg:border lg:shadow-[0_10px_30px_-8px_rgba(0,0,0,0.45)]"
@@ -596,10 +595,10 @@ onBeforeUnmount(() => {
           锁常驻是无效功能（条本来就是常驻浮层，锁上只是让关闭键失灵），已删除。
         -->
         <div
-          class="absolute -top-3.5 right-3 z-20 flex gap-1.5 opacity-0 transition-opacity duration-200 group-hover/bar:opacity-100 focus-within:opacity-100 lg:right-5 [@media(hover:none)]:opacity-100"
+          class="absolute -top-4 right-3 z-20 flex gap-1.5 opacity-0 transition-opacity duration-200 group-hover/bar:opacity-100 focus-within:opacity-100 md:-top-3.5 lg:right-5 [@media(hover:none)]:opacity-100"
         >
           <button
-            class="grid size-6 place-items-center rounded-full border border-line bg-panel text-muted shadow-sm transition-all hover:scale-110 hover:border-transparent hover:bg-red-500/85 hover:text-white"
+            class="hit-slop relative grid size-8 place-items-center rounded-full border border-line bg-panel text-muted shadow-sm transition-all hover:scale-110 hover:border-transparent hover:bg-red-500/85 hover:text-white md:size-6"
             :title="t('gallery.player.close')"
             data-testid="music-bar-close"
             @click="closePlayer"
@@ -636,7 +635,7 @@ onBeforeUnmount(() => {
           <div class="mt-1.5 flex items-center gap-2 lg:mt-2.5 lg:gap-3">
             <div class="flex min-w-0 flex-1 items-center gap-2 sm:flex-none lg:gap-2.5">
               <span
-                class="relative grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-accent lg:size-10 lg:rounded-xl lg:shadow-[0_4px_12px_rgba(0,0,0,0.15)]"
+                class="relative hidden size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-accent sm:grid lg:size-10 lg:rounded-xl lg:shadow-[0_4px_12px_rgba(0,0,0,0.15)]"
               >
                 <span v-if="!showCover" class="size-1.5 rounded-full bg-white/90 lg:size-2" />
                 <img
@@ -687,12 +686,12 @@ onBeforeUnmount(() => {
               </p>
             </div>
 
-            <div class="flex shrink-0 items-center gap-0.5 sm:gap-1 lg:gap-2">
+            <div class="flex shrink-0 items-center gap-0 sm:gap-1 lg:gap-2">
               <!--
                 音量（参考稿 .vol-popup）：声音键 + 上方竖排滑条。
                 桌面上同时保留参考稿那根横向细轨（lg 起），窄屏只有这颗键。
               -->
-              <div class="vol-wrap relative" data-testid="music-volume-wrap" @click.stop>
+              <div class="vol-wrap relative hidden sm:block" data-testid="music-volume-wrap" @click.stop>
                 <button
                   class="grid size-[26px] shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated lg:size-6"
                   :class="volume.muted ? 'text-accent' : 'text-muted hover:text-ink'"
@@ -746,7 +745,7 @@ onBeforeUnmount(() => {
 
               <!-- 模式键：桌面 32px 方角描边（参考稿 .mode-btn），非列表循环时 accent 高亮 -->
               <button
-                class="grid size-[26px] shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated lg:size-8 lg:rounded-lg lg:border lg:active:scale-90"
+                class="grid size-10 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated active:bg-elevated md:size-[26px] lg:size-8 lg:rounded-lg lg:border lg:active:scale-90"
                 :class="
                   player.state.mode === 'loop'
                     ? 'text-muted hover:text-ink lg:border-line lg:hover:border-muted/40'
@@ -760,14 +759,14 @@ onBeforeUnmount(() => {
               </button>
 
               <button
-                class="grid size-[26px] shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:scale-90 lg:size-9"
+                class="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated active:scale-90 md:size-[26px] lg:size-9"
                 :title="t('gallery.player.prev')"
                 @click="player.prev()"
               >
                 <AppIcon name="prevSolid" :size="16" filled />
               </button>
               <button
-                class="grid size-8 shrink-0 place-items-center rounded-full bg-accent text-white play-glow transition-all hover:scale-105 hover:brightness-110 active:scale-95 lg:size-11"
+                class="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-white play-glow transition-all hover:scale-105 hover:brightness-110 active:scale-95 md:size-8 lg:size-11"
                 :title="player.state.playing ? t('gallery.player.pause') : t('gallery.player.play')"
                 data-testid="music-bar-play"
                 @click="player.toggle()"
@@ -775,7 +774,7 @@ onBeforeUnmount(() => {
                 <AppIcon :name="playIcon" :size="15" filled />
               </button>
               <button
-                class="grid size-[26px] shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:scale-90 lg:size-9"
+                class="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated active:scale-90 md:size-[26px] lg:size-9"
                 :title="t('gallery.player.next')"
                 @click="player.next()"
               >
@@ -784,7 +783,7 @@ onBeforeUnmount(() => {
 
               <!-- 歌单：参考稿没有这个入口，本项目保留（否则桌面端打不开播放列表） -->
               <button
-                class="grid size-[26px] shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated lg:size-8 lg:rounded-lg lg:border lg:active:scale-90"
+                class="grid size-10 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated active:bg-elevated md:size-[26px] lg:size-8 lg:rounded-lg lg:border lg:active:scale-90"
                 :class="
                   listOpen
                     ? 'text-accent lg:border-accent lg:bg-accent/10'
@@ -797,7 +796,7 @@ onBeforeUnmount(() => {
                 <AppIcon name="list" :size="15" />
               </button>
               <button
-                class="grid size-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink lg:size-8 lg:rounded-lg lg:border lg:border-line lg:hover:border-muted/40"
+                class="hidden size-7 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink sm:grid lg:size-8 lg:rounded-lg lg:border lg:border-line lg:hover:border-muted/40"
                 :title="t('gallery.player.styleMinimal')"
                 data-testid="music-bar-minimize"
                 @click="switchStyle('minimal')"
@@ -819,15 +818,14 @@ onBeforeUnmount(() => {
   <Transition name="slide-up">
     <div
       v-if="currentTrack && player.state.barStyle === 'minimal'"
-      class="pointer-events-none fixed right-5 z-40"
-      style="bottom: calc(20px + env(safe-area-inset-bottom, 0px))"
+      class="music-bar-root music-minimal-root pointer-events-none fixed right-5 z-40"
       data-testid="music-bar-minimal"
       @mouseover="onMiniPointerOver"
       @mouseout="onMiniPointerOut"
     >
       <button
-        class="pointer-events-auto absolute -top-3.5 right-2 z-20 grid size-6 place-items-center rounded-full border border-line bg-panel text-muted shadow-sm transition-all hover:scale-110 hover:border-transparent hover:bg-red-500/85 hover:text-white focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-        :class="miniExpanded ? 'opacity-100' : 'opacity-0'"
+        class="hit-slop pointer-events-auto absolute -top-4 right-2 z-20 grid size-8 place-items-center rounded-full border border-line bg-panel text-muted shadow-sm transition-all hover:scale-110 hover:border-transparent hover:bg-red-500/85 hover:text-white focus-visible:opacity-100 md:-top-3.5 md:size-6 [@media(hover:none)]:opacity-100"
+        :class="miniExpanded ? 'opacity-100' : 'opacity-0 [@media(hover:none)]:opacity-100'"
         :title="t('gallery.player.close')"
         data-testid="music-bar-close"
         @click="closePlayer"
@@ -838,7 +836,7 @@ onBeforeUnmount(() => {
       <div
         ref="miniCapsule"
         class="pointer-events-auto relative flex h-16 items-center rounded-full border border-line bg-panel/95 shadow-[0_10px_30px_-10px_rgba(0,0,0,0.55)] backdrop-blur-2xl backdrop-saturate-150 transition-[width] duration-[400ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-        :class="miniExpanded ? 'w-[min(340px,calc(100vw-2.5rem))]' : 'w-16'"
+        :class="miniExpanded ? 'w-[min(340px,calc(100vw-1.5rem))]' : 'w-16'"
       >
         <!--
           展开面板：右侧留 64px 给唱片；按钮顺序对齐参考稿 ——
@@ -866,7 +864,7 @@ onBeforeUnmount(() => {
             <!-- 音量：静音/取消静音 + 向上的竖排滑条（参考稿 .m-vol-popup + #vol3） -->
             <button
               ref="miniVolBtn"
-              class="grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated hover:text-ink"
+              class="hidden size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated hover:text-ink sm:grid"
               :class="volume.muted ? 'text-accent' : 'text-muted'"
               :title="volumeTitle"
               data-testid="music-bar-mini-volume"
@@ -879,7 +877,7 @@ onBeforeUnmount(() => {
             </button>
             <!-- 模式：列表 / 单曲 / 随机，非列表循环时高亮 -->
             <button
-              class="grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated"
+              class="hidden size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated sm:grid"
               :class="player.state.mode === 'loop' ? 'text-muted hover:text-ink' : 'text-accent'"
               :title="modeLabel"
               data-testid="music-bar-mini-mode"
@@ -888,7 +886,7 @@ onBeforeUnmount(() => {
               <AppIcon :name="modeIcon" :size="14" />
             </button>
             <button
-              class="grid size-6 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink"
+              class="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated sm:size-6"
               :title="t('gallery.player.prev')"
               data-testid="music-bar-mini-prev"
               @click="player.prev()"
@@ -896,7 +894,7 @@ onBeforeUnmount(() => {
               <AppIcon name="prevSolid" :size="15" filled />
             </button>
             <button
-              class="mx-0.5 grid size-7 shrink-0 place-items-center rounded-full bg-accent text-white play-glow transition-transform active:scale-95"
+              class="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-white play-glow transition-transform active:scale-95 sm:mx-0.5 sm:size-7"
               :title="player.state.playing ? t('gallery.player.pause') : t('gallery.player.play')"
               data-testid="music-bar-mini-play"
               @click="player.toggle()"
@@ -904,7 +902,7 @@ onBeforeUnmount(() => {
               <AppIcon :name="playIcon" :size="14" filled />
             </button>
             <button
-              class="grid size-6 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink"
+              class="grid size-10 shrink-0 place-items-center rounded-full text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated sm:size-6"
               :title="t('gallery.player.next')"
               data-testid="music-bar-mini-next"
               @click="player.next()"
@@ -913,7 +911,7 @@ onBeforeUnmount(() => {
             </button>
             <!-- 歌单：参考稿没有这个入口，本项目保留（否则极简形态下打不开列表） -->
             <button
-              class="grid size-6 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated"
+              class="grid size-10 shrink-0 place-items-center rounded-full transition-colors hover:bg-elevated active:bg-elevated sm:size-6"
               :class="listOpen ? 'text-accent' : 'text-muted hover:text-ink'"
               :title="t('gallery.player.playlist')"
               data-testid="music-bar-mini-playlist"
@@ -1030,3 +1028,39 @@ onBeforeUnmount(() => {
     @ended="onEnded"
   />
 </template>
+
+
+<style scoped>
+/* 经典条：手机端坐在底部 Tab 上方；桌面保持原贴底 */
+.music-classic-root {
+  bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.music-minimal-root {
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+.music-floating-panel {
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 1023.98px) {
+  .music-floating-panel,
+  .music-playlist-panel {
+    bottom: calc(var(--tabbar-h) + 6.5rem);
+  }
+}
+@media (max-width: 767.98px) {
+  .music-classic-root {
+    bottom: var(--tabbar-h);
+    padding-bottom: 0;
+  }
+  .music-minimal-root {
+    right: 1rem;
+    bottom: calc(var(--tabbar-h) + 12px);
+  }
+}
+@media (min-width: 1024px) {
+  .music-floating-panel {
+    bottom: calc(130px + env(safe-area-inset-bottom, 0px));
+  }
+}
+</style>

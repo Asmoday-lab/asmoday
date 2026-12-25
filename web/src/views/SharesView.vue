@@ -51,7 +51,7 @@ onMounted(loadShares)
 </script>
 
 <template>
-  <section class="mx-auto w-full max-w-4xl px-4 py-6 md:px-8 md:py-10">
+  <section class="mobile-tappable mx-auto w-full max-w-4xl px-4 py-5 md:px-8 md:py-10">
     <div class="rounded-xl border border-line p-4 text-[12px] leading-relaxed text-muted">
       {{ t('shares.list.intro') }}
     </div>

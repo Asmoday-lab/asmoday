@@ -1,4 +1,10 @@
 {
+  "tab": {
+    "portal": "主页",
+    "files": "文件",
+    "downloads": "下载",
+    "media": "媒体"
+  },
   "nav": {
     "portal": "聚合主页",
     "files": "文件管理",

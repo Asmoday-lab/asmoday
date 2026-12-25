@@ -1,10 +1,13 @@
 {
-  "greeting": "欢迎回来",
   "status": "系统运行正常，媒体引擎已就绪。",
   "entries": {
     "files": {
       "title": "文件管理",
       "desc": "挂载点 · 在线编辑 · WebDAV"
+    },
+    "downloads": {
+      "title": "下载引擎",
+      "desc": "BT / HTTP · Tracker 订阅"
     },
     "photos": {
       "title": "媒体画廊",

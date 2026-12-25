@@ -58,8 +58,8 @@ function taskPercent(task: UploadTask): number {
   <Teleport to="body">
     <div
       v-if="uploads.length"
-      class="fixed right-3 z-40 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-xl"
-      :class="bottomClass"
+      class="upload-panel fixed right-3 z-40 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-xl"
+      :class="[bottomClass, currentTrack ? 'upload-panel--music' : '']"
       data-testid="upload-panel"
     >
       <div class="flex items-start gap-2 px-3 py-2">
@@ -88,7 +88,7 @@ function taskPercent(task: UploadTask): number {
         <button
           v-if="uploadStats.pendingCount > 0"
           type="button"
-          class="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-elevated hover:text-ink"
+          class="grid min-h-10 shrink-0 place-items-center rounded-md px-2.5 text-xs text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:min-h-0 md:px-1.5 md:py-0.5 md:text-[11px]"
           @click="abortAll"
         >
           {{ t('files.upload.cancelAll') }}
@@ -96,7 +96,7 @@ function taskPercent(task: UploadTask): number {
         <button
           v-else
           type="button"
-          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+          class="hit-slop relative grid size-10 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:size-6"
           :title="t('common.action.close')"
           :aria-label="t('common.action.close')"
           @click="clearSettled"
@@ -105,7 +105,7 @@ function taskPercent(task: UploadTask): number {
         </button>
         <button
           type="button"
-          class="grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink"
+          class="hit-slop relative grid size-10 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:size-6"
           :title="collapsed ? t('files.upload.expand') : t('files.upload.collapse')"
           :aria-label="collapsed ? t('files.upload.expand') : t('files.upload.collapse')"
           :aria-expanded="!collapsed"
@@ -133,7 +133,7 @@ function taskPercent(task: UploadTask): number {
           <div
             v-for="task in uploads"
             :key="task.id"
-            class="border-b border-line px-3 py-2 last:border-b-0"
+            class="border-b border-line px-3 py-2.5 last:border-b-0 md:py-2"
           >
             <div class="flex items-center gap-2 text-[12px]">
               <span class="min-w-0 flex-1 truncate text-ink" :title="task.name">
@@ -142,7 +142,7 @@ function taskPercent(task: UploadTask): number {
               <button
                 v-if="task.status === 'error' && task.file"
                 type="button"
-                class="shrink-0 text-accent hover:underline"
+                class="grid min-h-10 shrink-0 place-items-center px-2 text-accent active:bg-elevated md:min-h-0 md:px-0"
                 @click="retryTask(task)"
               >
                 {{ t('files.upload.retry') }}
@@ -150,7 +150,7 @@ function taskPercent(task: UploadTask): number {
               <button
                 v-if="task.status === 'queued' || task.status === 'uploading'"
                 type="button"
-                class="grid size-5 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink"
+                class="hit-slop relative grid size-10 shrink-0 place-items-center rounded text-muted transition-colors hover:bg-elevated hover:text-ink active:bg-elevated md:size-5"
                 :title="t('common.action.cancel')"
                 :aria-label="t('common.action.cancel')"
                 @click="cancelTask(task)"
@@ -197,3 +197,20 @@ function taskPercent(task: UploadTask): number {
     </div>
   </Teleport>
 </template>
+
+
+<style scoped>
+/* 手机端：上传面板占满宽度并像底部状态条一样贴着 Tab / 播放条上方，不再压住右侧内容 */
+@media (max-width: 767.98px) {
+  .upload-panel {
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+    max-width: none;
+    bottom: calc(var(--tabbar-h) + 0.75rem);
+  }
+  .upload-panel--music {
+    bottom: calc(var(--tabbar-h) + 6rem);
+  }
+}
+</style>

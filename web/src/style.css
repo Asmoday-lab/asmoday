@@ -39,6 +39,12 @@
     'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-app-mono: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
 
+  /* 移动端壳层变量（非手机端为 0，桌面布局不受影响）：
+     --tabbar-h    底部 Tab 栏占位（含底部安全区），固定在底部的浮层据此上移；
+     --kb-inset    软键盘遮挡高度，由 App.vue 监听 visualViewport 写入，贴底弹层据此上移。 */
+  --tabbar-h: 0px;
+  --kb-inset: 0px;
+
   color-scheme: dark;
 }
 
@@ -573,32 +579,157 @@ body {
   }
 }
 
+/* ===== 移动端基线（设计文档 8.6 移动端体验） =====
+ *
+ * 原则：
+ * - 手指热区 ≥ 44px（主要操作 48px），视觉图标可以小，但可点范围不能小；
+ * - 移动端表单控件字号 ≥ 16px，否则 iOS Safari 聚焦时会自动放大页面；
+ * - 底部贴底面板让出安全区与软键盘；手机统一走底部 sheet，不飘在屏幕上方；
+ * - hover 只在有鼠标的设备上作为增强，触屏给 active 按压反馈。
+ */
+html {
+  -webkit-text-size-adjust: 100%;
+}
+button,
+a,
+[role='button'],
+input,
+select,
+textarea {
+  touch-action: manipulation;
+}
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+@media (pointer: coarse) {
+  /* 触屏没有 hover，按下时给一点整体压暗反馈（不覆盖彩色按钮自身的背景） */
+  button:not(:disabled):active {
+    filter: brightness(0.88);
+  }
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    /* 底部导航：56px 内容高 + 手势条安全区 */
+    --tabbar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* iOS 聚焦缩放：输入框 / 下拉 / 文本域统一 16px，覆盖各页面的 text-xs / text-sm */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='hidden']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='hidden']),
+  select {
+    min-height: 2.75rem;
+  }
+  textarea {
+    min-height: 5rem;
+  }
+  .modal-card input[type='checkbox'],
+  .modal-card input[type='radio'] {
+    width: 1.25rem;
+    height: 1.25rem;
+    accent-color: var(--accent);
+  }
+  .modal-card button {
+    min-height: 2.75rem;
+  }
+  .modal-card label:has(> input[type='checkbox']),
+  .modal-card label:has(> input[type='radio']) {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+}
+
+/* 弹窗底部动作行：手机上主按钮全宽堆叠，拇指不用在两颗小按钮里找 */
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+@media (max-width: 767.98px) {
+  .modal-actions {
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+  /* 用 .modal-card 提高优先级，压过页面级 .mobile-tappable button 的 44px 兜底 */
+  .modal-card .modal-actions > button,
+  .modal-card .modal-actions > a {
+    width: 100%;
+    min-height: 3rem;
+    justify-content: center;
+  }
+}
+
+/* 底部动作面板 / 下拉菜单里的一行（FilesView 的「＋」面板、右上「⋯」菜单等） */
+.sheet-action {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0 1rem;
+  text-align: left;
+  font-size: 0.9375rem;
+  color: var(--text-main);
+  transition: background-color 0.15s ease;
+}
+.sheet-action:active {
+  background: var(--bg-elevated);
+}
+.sheet-section-label {
+  padding: 0.5rem 1rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.sheet-option {
+  display: flex;
+  flex: 1;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--text-main);
+}
+.sheet-option.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
 /* ===== 移动端弹层与触控尺寸（设计文档 8.6） =====
  *
  * 手机上没有「居中的小卡片」这种习惯：一旦弹窗在屏幕中央，键盘一起就把它顶走，
  * 拇指也够不着底部按钮。窄屏统一改成**贴底面板**（抽屉式），全宽、顶部圆角、
  * 底部让出安全区，内部可滚动——内容再长也不会顶出屏幕。
+ * 软键盘弹出时，用 --kb-inset 把整块面板抬到键盘上方。
  *
  * 用法：容器加 `modal-overlay`，卡片加 `modal-card`，其余留白/字号由组件自己决定。
  */
-@media (max-width: 639.98px) {
+@media (max-width: 767.98px) {
   .modal-overlay.modal-overlay {
     align-items: end;
     padding: 0;
+    padding-bottom: var(--kb-inset, 0px);
   }
   .modal-overlay > .modal-card {
     width: 100%;
     max-width: 100%;
-    max-height: 88dvh;
+    max-height: calc(88dvh - var(--kb-inset, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
     border-radius: 20px 20px 0 0;
     padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
-    animation: sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  /* 贴底面板的标题留一条抓手的位置感：顶部多给一点，不出抓手也不突兀 */
-  .modal-overlay > .modal-card {
     padding-top: 1.25rem;
+    animation: sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -613,15 +744,58 @@ body {
   }
 }
 
-/* 触屏（粗指针）：可点区域统一抬到 40px，避免 28px 图标按钮「点不准」 */
-@media (pointer: coarse) {
+/* 触屏 / 窄屏（粗指针或无 hover 设备）：可点区域统一抬到 44px；
+   视觉图标可以保持 20–24px，但命中区不能小于手指。 */
+@media (pointer: coarse), (max-width: 767.98px) {
   .touch-target {
-    min-width: 2.5rem;
-    min-height: 2.5rem;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
   .touch-chip {
-    min-height: 2.25rem;
-    padding-left: 0.75rem;
-    padding-right: 0.75rem;
+    min-height: 2.75rem;
+    padding-left: 0.875rem;
+    padding-right: 0.875rem;
+  }
+  .touch-primary {
+    min-height: 3rem;
+  }
+
+  /* 播放进度条：加厚命中区（视觉轨道仍是 4px），滑块触屏常显 */
+  .music-range {
+    height: 30px;
+  }
+  .music-range::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    transform: scale(1);
+  }
+  .music-range::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    transform: scale(1);
+  }
+}
+
+/* 文件多选时，手机上把音乐条与上传面板让出来：底部只留多选操作栏，避免互相遮挡 */
+@media (max-width: 767.98px) {
+  html.selecting-files .music-bar-root,
+  html.selecting-files .upload-panel {
+    display: none;
+  }
+}
+
+/* 小图标按钮的透明命中区补偿：视觉可保持 24–32px，可点范围外扩 9px（≈44px） */
+.hit-slop::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+  border-radius: 999px;
+}
+
+/* 页面级兜底：给整页根节点加 mobile-tappable，手机上该页所有按钮至少 44px 高。
+   大按钮不受影响；图标按钮变高但布局仍能容纳，避免局部漏改的小按钮点不中。 */
+@media (max-width: 767.98px) {
+  .mobile-tappable button {
+    min-height: 2.75rem;
   }
 }

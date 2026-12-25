@@ -699,7 +699,7 @@ onBeforeUnmount(() => {
              小屏也显示——触屏上视频不接管播放器手势，这两个按钮就是它的翻页入口。 -->
         <button
           v-if="total > 1"
-          class="absolute left-2 top-1/2 z-40 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white backdrop-blur transition-opacity hover:bg-black/70 sm:size-10"
+          class="absolute left-2 top-1/2 z-40 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white backdrop-blur transition-opacity hover:bg-black/70"
           :class="chrome ? 'opacity-100' : 'opacity-45'"
           :title="t('gallery.viewer.prev')"
           data-testid="lightbox-prev"
@@ -709,7 +709,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           v-if="total > 1"
-          class="absolute right-2 top-1/2 z-40 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white backdrop-blur transition-opacity hover:bg-black/70 sm:size-10"
+          class="absolute right-2 top-1/2 z-40 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-black/40 text-white backdrop-blur transition-opacity hover:bg-black/70"
           :class="chrome ? 'opacity-100' : 'opacity-45'"
           :title="t('gallery.viewer.next')"
           data-testid="lightbox-next"
@@ -722,9 +722,11 @@ onBeforeUnmount(() => {
              放大后变亮，点一下复位；不随 chrome 隐藏（缩放状态不该没有去向） -->
         <button
           v-if="item.kind === 'image'"
-          class="absolute left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-black/55 px-3 py-1 text-[11px] tabular-nums backdrop-blur transition-colors hover:bg-black/75"
+          class="absolute left-1/2 z-40 grid min-h-9 -translate-x-1/2 place-items-center rounded-full border border-white/10 bg-black/55 px-3.5 py-1.5 text-xs tabular-nums backdrop-blur transition-colors hover:bg-black/75"
           :class="[
-            total > 1 ? 'bottom-[84px]' : 'bottom-4',
+            total > 1
+              ? 'bottom-[calc(84px+env(safe-area-inset-bottom,0px))]'
+              : 'bottom-[calc(1rem+env(safe-area-inset-bottom,0px))]',
             zoom.zoomed.value ? 'text-white/90' : 'text-white/40',
           ]"
           :title="t('gallery.viewer.zoomReset')"
@@ -740,9 +742,8 @@ onBeforeUnmount(() => {
            子元素再怎么设都点不动；隐藏时只降透明度，仍可点。 -->
       <button
         type="button"
-        class="absolute left-1 top-[10px] z-40 grid size-9 place-items-center rounded-full bg-black/35 text-white/85 backdrop-blur transition-opacity hover:bg-black/70 hover:text-white sm:left-2"
+        class="absolute left-2 top-[calc(0.25rem+env(safe-area-inset-top,0px))] z-40 grid size-11 place-items-center rounded-full bg-black/35 text-white/85 backdrop-blur transition-opacity hover:bg-black/70 hover:text-white"
         :class="chrome ? 'opacity-100' : 'opacity-45'"
-        style="margin-top: env(safe-area-inset-top, 0px)"
         :title="t('gallery.viewer.close')"
         data-testid="lightbox-close"
         @click="closeLightbox()"
@@ -752,9 +753,9 @@ onBeforeUnmount(() => {
 
       <!-- 顶栏：文件名 → 计数 → 下载 / 新窗 / 分享 / 信息；左侧给常驻 × 留位 -->
       <header
-        class="absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-1.5 bg-gradient-to-b from-black/80 via-black/45 to-transparent pr-2 pl-11 transition-opacity duration-300 sm:gap-2 sm:pl-12"
+        class="absolute inset-x-0 top-0 z-30 flex min-h-14 items-center gap-1.5 bg-gradient-to-b from-black/80 via-black/45 to-transparent pr-2 pl-14 transition-opacity duration-300 sm:gap-2"
         :class="chrome ? 'opacity-100' : 'pointer-events-none opacity-0'"
-        style="padding-top: env(safe-area-inset-top, 0px)"
+        style="padding-top: calc(0.25rem + env(safe-area-inset-top, 0px)); padding-bottom: 0.25rem"
         @pointerenter="holding = true"
         @pointerleave="releaseHold"
       >
@@ -770,43 +771,43 @@ onBeforeUnmount(() => {
           {{ lightboxState.index + 1 }} / {{ total }}
         </span>
 
-        <div class="flex shrink-0 items-center gap-0.5">
+        <div class="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button
             type="button"
-            class="grid size-9 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+            class="grid size-11 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
             :title="t('files.preview.download')"
             data-testid="lightbox-download"
             @click="download()"
           >
-            <AppIcon name="download" :size="17" />
+            <AppIcon name="download" :size="19" />
           </button>
           <a
             :href="rawUrl(item.path)"
             target="_blank"
             rel="noopener noreferrer"
-            class="grid size-9 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+            class="grid size-11 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
             :title="t('gallery.viewer.openOriginal')"
           >
-            <AppIcon name="globe" :size="17" />
+            <AppIcon name="globe" :size="19" />
           </a>
           <button
             type="button"
-            class="grid size-9 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
+            class="grid size-11 place-items-center rounded-full text-white/75 transition-colors hover:bg-white/15 hover:text-white"
             :title="t('gallery.viewer.share')"
             data-testid="lightbox-share"
             @click="openShare(item.path, item.name)"
           >
-            <AppIcon name="share" :size="17" />
+            <AppIcon name="share" :size="19" />
           </button>
           <button
             type="button"
-            class="grid size-9 place-items-center rounded-full transition-colors hover:bg-white/15"
+            class="grid size-11 place-items-center rounded-full transition-colors hover:bg-white/15"
             :class="infoOpen ? 'bg-white/15 text-white' : 'text-white/75 hover:text-white'"
             :title="t('gallery.viewer.info')"
             data-testid="lightbox-info"
             @click="infoOpen = !infoOpen"
           >
-            <AppIcon name="info" :size="17" />
+            <AppIcon name="info" :size="19" />
           </button>
         </div>
       </header>
@@ -815,7 +816,7 @@ onBeforeUnmount(() => {
       <Transition name="fade">
         <div
           v-if="infoOpen"
-          class="absolute top-16 right-2 z-40 w-72 max-w-[calc(100vw-1rem)] rounded-xl border border-white/10 bg-black/85 p-3 text-[11px] text-white/75 shadow-2xl backdrop-blur"
+          class="absolute inset-x-2 bottom-[calc(0.5rem+env(safe-area-inset-bottom,0px))] z-40 max-h-[55dvh] overflow-y-auto rounded-2xl border border-white/10 bg-black/90 p-4 text-xs text-white/75 shadow-2xl backdrop-blur sm:inset-x-auto sm:top-[calc(3.75rem+env(safe-area-inset-top,0px))] sm:right-2 sm:bottom-auto sm:max-h-none sm:w-72 sm:max-w-[calc(100vw-1rem)] sm:rounded-xl sm:p-3 sm:text-[11px]"
           data-testid="lightbox-info-panel"
         >
           <p class="mb-2 truncate text-[12px] text-white/90">{{ item.name }}</p>
@@ -837,7 +838,7 @@ onBeforeUnmount(() => {
           <!-- 播放器兼容模式属于播放器自己的设置：放在查看器里，任何入口都能改 -->
           <label
             v-if="item.kind === 'video'"
-            class="mt-2 flex cursor-pointer items-start gap-2 border-t border-white/10 pt-2"
+            class="mt-2 flex min-h-11 cursor-pointer items-center gap-2 border-t border-white/10 pt-2 pb-1"
             data-testid="lightbox-compat-row"
           >
             <input
@@ -895,7 +896,7 @@ onBeforeUnmount(() => {
               index === lightboxState.index
                 ? 'scale-105 ring-2 ring-white/85'
                 : 'opacity-55 ring-1 ring-white/10 hover:opacity-90',
-              item.kind === 'video' ? 'size-9' : 'size-11',
+              'size-11',
             ]"
             :title="entry.name"
             @click="jumpLightbox(index)"
