@@ -64,8 +64,7 @@ pub async fn update_config(
         let mut guard = state.config.write().await;
         *guard = incoming.clone();
     }
-    if let Err(message) =
-        crate::core::config::apply_bt_runtime(&state, &previous, &incoming).await
+    if let Err(message) = crate::core::config::apply_bt_runtime(&state, &previous, &incoming).await
     {
         return error(
             StatusCode::BAD_REQUEST,

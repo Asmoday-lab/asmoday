@@ -1984,35 +1984,41 @@ max_sessions = 10
         let mut overlap = Config::default();
         overlap.server.port = 6881;
         assert!(overlap.validate().is_ok());
-        assert!(overlap
-            .safety_issues()
-            .iter()
-            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
+        assert!(
+            overlap
+                .safety_issues()
+                .iter()
+                .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER")
+        );
 
         // 上边界同样包含在范围内
         let mut upper = Config::default();
         upper.server.port = 6999;
-        assert!(upper
-            .safety_issues()
-            .iter()
-            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
+        assert!(
+            upper
+                .safety_issues()
+                .iter()
+                .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER")
+        );
 
         // 紧邻范围之外不放告警
         let mut ok = Config::default();
         ok.server.port = 7000;
-        assert!(!ok
-            .safety_issues()
-            .iter()
-            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
+        assert!(
+            !ok.safety_issues()
+                .iter()
+                .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER")
+        );
 
         // BT 入站关闭（0..0）不告警
         let mut off = Config::default();
         off.download.bt_listen_port_min = 0;
         off.download.bt_listen_port_max = 0;
-        assert!(!off
-            .safety_issues()
-            .iter()
-            .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER"));
+        assert!(
+            !off.safety_issues()
+                .iter()
+                .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER")
+        );
     }
 
     #[cfg(windows)]
