@@ -1082,8 +1082,8 @@ function cinemaAlbumSubtitle(album: Album): string {
 
 // 相册详情与视频全屏在真机上都是一层历史：返回键先退这一层，
 // 而不是把整个媒体库都退掉（此前按返回直接离开页面，返回过后还要重新载入列表）
-useBackClose(computed(() => Boolean(activeAlbum.value)), closeAlbum)
-useBackClose(computed(() => Boolean(activeCinemaAlbum.value)), closeCinemaAlbum)
+useBackClose(computed(() => Boolean(activeAlbum.value)), closeAlbum, () => 10)
+useBackClose(computed(() => Boolean(activeCinemaAlbum.value)), closeCinemaAlbum, () => 10)
 // 灯箱自己挂 useBackClose：一层浮层一条历史哨兵，这里不能再压一层（v4.9.67）
 
 /** 当前正在浏览的照片列表：相册详情与时间线各自独立 */
@@ -1418,6 +1418,16 @@ function openFolderMenu(event: MouseEvent, album: Album, context: MediaTab) {
 const folderPress = useLongPress<{ album: Album; context: MediaTab }>(({ album, context }) => {
   folderMenu.value = { x: 0, y: 0, album, context }
 })
+
+// 触屏长按菜单也是一层历史：返回键先收它，再收账号面板 / 相册层
+useBackClose(
+  computed(() => Boolean(mediaMenu.value || folderMenu.value)),
+  () => {
+    mediaMenu.value = null
+    folderMenu.value = null
+  },
+  () => 91,
+)
 
 /** 文件夹卡片单击：长按已经弹过菜单就不再进册 */
 function openAlbumCard(album: Album) {

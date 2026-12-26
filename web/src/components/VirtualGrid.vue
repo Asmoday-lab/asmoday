@@ -129,7 +129,7 @@ const visible = computed(() => {
 </script>
 
 <template>
-  <div ref="viewport" class="h-full overflow-y-auto" @scroll.passive="onScroll">
+  <div ref="viewport" class="h-full overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
     <div class="relative w-full" :style="{ height: `${totalHeight}px` }">
       <template v-for="entry in visible" :key="entry.key">
         <div

@@ -577,12 +577,16 @@ function cancelPress() {
 }
 
 function onPressStart(event: TouchEvent, entry: EntryInfo) {
+  // 就算已在多选模式也要先清掉上一轮标记，否则长按进入多选后的第一次点选会被吞
+  pressConsumed = false
+  cancelPress()
   if (selectMode.value) return
+  // 「⋯」和复选框是独立命中区，按在它们上面不能启动卡片的长按计时器
+  const target = event.target as HTMLElement | null
+  if (target?.closest('[data-entry-more], [data-select-toggle]')) return
   const touch = event.touches[0]
   if (!touch) return
   pressOrigin = { x: touch.clientX, y: touch.clientY }
-  pressConsumed = false
-  cancelPress()
   pressTimer = window.setTimeout(() => {
     pressTimer = null
     pressConsumed = true
@@ -593,6 +597,10 @@ function onPressStart(event: TouchEvent, entry: EntryInfo) {
 
 function onPressMove(event: TouchEvent) {
   if (pressTimer === null) return
+  if (event.touches.length !== 1) {
+    cancelPress()
+    return
+  }
   const touch = event.touches[0]
   if (!touch) return
   const dx = Math.abs(touch.clientX - pressOrigin.x)
@@ -2388,7 +2396,7 @@ function closeOverlayForBack(): boolean {
 }
 
 // 浮层在真机上是「一层历史」：返回键先退浮层，再退页面（此前按返回等于直接离开）
-useBackClose(computed(anyOverlayOpen), closeOverlayForBack)
+useBackClose(computed(anyOverlayOpen), closeOverlayForBack, () => 90)
 
 /**
  * 未保存的编辑内容绝不静默丢弃（离开页面 = 点侧边栏、点面包屑回卡片页）。

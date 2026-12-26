@@ -45,6 +45,14 @@ export function useLongPress<T>(
       swallowUntil = 0
       return
     }
+    // 长按弹层出现后，用户在 300ms 内点菜单项属于真实操作，绝不能吞；
+    // 只吞落在原元素 / 全屏遮罩上、由长按补发的那一下 click。
+    const target = event.target as HTMLElement | null
+    if (
+      target?.closest('[data-menu], [role="menuitem"], [data-testid="context-menu"] button, .modal-card')
+    ) {
+      return
+    }
     swallowUntil = 0
     event.stopPropagation()
     event.preventDefault()
@@ -66,7 +74,7 @@ export function useLongPress<T>(
     timer = window.setTimeout(() => {
       timer = null
       fired = true
-      swallowUntil = Date.now() + 700
+      swallowUntil = Date.now() + 300
       navigator.vibrate?.(50)
       fire(payload)
     }, ms)
@@ -74,6 +82,10 @@ export function useLongPress<T>(
 
   function move(event: TouchEvent) {
     if (timer === null) return
+    if (event.touches.length !== 1) {
+      cancel()
+      return
+    }
     const touch = event.touches[0]
     if (!touch) return
     if (

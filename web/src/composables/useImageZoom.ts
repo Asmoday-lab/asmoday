@@ -32,6 +32,8 @@ export interface UseImageZoomOptions {
   onDismiss?: () => void
   /** 轻点（没有拖动、没有缩放）：灯箱用它切换 chrome 显隐 */
   onTap?: () => void
+  /** 双击（不触发 onTap）：由调用处缩放 / 复位，避免移动端 dblclick 合成不稳 */
+  onDoubleTap?: (event: PointerEvent) => void
 }
 
 /** 滑动判定的方向死区：小于这个位移算「点了一下」，不算滑 */
@@ -75,6 +77,8 @@ export function useImageZoom(options: UseImageZoomOptions) {
   let axis: 'x' | 'y' | null = null
   let moved = false
   let downAt = 0
+  let lastTapAt = 0
+  let lastTapPoint = { x: 0, y: 0 }
 
   function clampScale(value: number): number {
     return Math.min(max, Math.max(min, value))
@@ -103,6 +107,7 @@ export function useImageZoom(options: UseImageZoomOptions) {
     dragY.value = 0
     pointers.clear()
     axis = null
+    lastTapAt = 0
     if (instant) {
       moving.value = true
       requestAnimationFrame(() => requestAnimationFrame(() => (moving.value = false)))
@@ -239,6 +244,18 @@ export function useImageZoom(options: UseImageZoomOptions) {
     moving.value = false
 
     if (!moved && Date.now() - downAt < TAP_MS) {
+      const now = Date.now()
+      const isDouble =
+        now - lastTapAt < 320 &&
+        Math.hypot(event.clientX - lastTapPoint.x, event.clientY - lastTapPoint.y) < 32 &&
+        Boolean(options.onDoubleTap)
+      lastTapAt = now
+      lastTapPoint = { x: event.clientX, y: event.clientY }
+      if (isDouble) {
+        lastTapAt = 0
+        options.onDoubleTap?.(event)
+        return
+      }
       options.onTap?.()
       return
     }

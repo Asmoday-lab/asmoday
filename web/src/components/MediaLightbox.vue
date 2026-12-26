@@ -122,11 +122,23 @@ function toggleChrome() {
 const zoom = useImageZoom({
   container: () => stageEl.value,
   media: () => (imgEl.value?.offsetWidth ? imgEl.value : layerEl.value),
-  canSwipe: () => (item.value?.kind === 'image' ? lightboxTotal.value > 1 : false),
-  canDismiss: () => item.value?.kind === 'image',
+  canSwipe: () => lightboxTotal.value > 1,
+  canDismiss: () => true,
   onSwipe: (delta) => stepLightbox(delta),
   onDismiss: () => closeLightbox(),
   onTap: () => handleTap(downTarget),
+  onDoubleTap: (event) => {
+    if (
+      item.value?.kind !== 'image' ||
+      (event.target as HTMLElement | null)?.closest(
+        'button, a, [data-lightbox-control], .vjs-control-bar',
+      )
+    ) {
+      return
+    }
+    if (zoom.zoomed.value) zoom.reset()
+    else zoom.zoomAt(event.clientX, event.clientY, 2)
+  },
 })
 const { style: zoomStyle } = zoom
 
@@ -136,6 +148,8 @@ let downTarget: EventTarget | null = null
 let downPoint: { x: number; y: number } | null = null
 /** 按下那一刻工具栏是否可见：轻点在「已隐」状态下只负责把它叫回来 */
 let downChromeVisible = true
+/** 按下的是播放器/灯箱控件时，不接管为滑动或轻点手势 */
+let ignoreZoom = false
 
 /**
  * 播放器兼容模式（v4.9.68）：开关搬进灯箱信息层，跟着查看器走。
@@ -211,29 +225,23 @@ function onStagePointerDown(event: PointerEvent) {
   noteActivity()
   downTarget = event.target
   downPoint = { x: event.clientX, y: event.clientY }
-  if (item.value?.kind !== 'image') return
+  ignoreZoom = Boolean(
+    (event.target as HTMLElement | null)?.closest(
+      'button, a, input, [data-lightbox-control], .vjs-control-bar',
+    ),
+  )
+  if (ignoreZoom) return
   zoom.onPointerDown(event)
 }
 
 function onStagePointerMove(event: PointerEvent) {
-  if (item.value?.kind !== 'image') return
+  if (ignoreZoom) return
   zoom.onPointerMove(event)
 }
 
 function onStagePointerUp(event: PointerEvent) {
-  if (item.value?.kind === 'image') {
-    zoom.onPointerUp(event)
-    return
-  }
-  // 视频 / 音频：不接管拖动，只把「轻点」按同一套规则结算
-  if (!downPoint) return
-  const travel = Math.hypot(event.clientX - downPoint.x, event.clientY - downPoint.y)
-  if (travel > 8) {
-    downPoint = null
-    return
-  }
-  handleTap(downTarget)
-  downPoint = null
+  if (ignoreZoom) return
+  zoom.onPointerUp(event)
 }
 
 function onStageWheel(event: WheelEvent) {
@@ -243,19 +251,10 @@ function onStageWheel(event: WheelEvent) {
   zoom.onWheel(event)
 }
 
-function onStageDblClick(event: MouseEvent) {
-  if (item.value?.kind !== 'image') return
-  // 落在自己的控件上不算「双击画面」：连点两次「下一张」会在按钮上凑出一次
-  // dblclick，冒泡到这里就把刚翻过去的那张放大到 200%（用户报的「偶尔变 200%」）
-  if ((event.target as HTMLElement | null)?.closest('button, a')) return
-  if (zoom.zoomed.value) zoom.reset()
-  else zoom.zoomAt(event.clientX, event.clientY, 2)
-}
-
 useScrollLock(isOpen)
 
 // 灯箱是一层历史：手机上按返回键应该关掉大图，而不是退出整个页面
-useBackClose(isOpen, closeLightbox)
+useBackClose(isOpen, closeLightbox, () => 80)
 
 /** 静默预加载前后各一张：停留当前图时后台把邻居下载到缓存（设计文档 3.4.4） */
 function preloadNeighbors() {
@@ -600,13 +599,12 @@ onBeforeUnmount(() => {
       <div
         ref="stageEl"
         class="absolute inset-0 flex items-center justify-center overflow-hidden"
-        :style="item.kind === 'image' ? { touchAction: 'none' } : undefined"
+        :style="{ touchAction: 'none' }"
         @wheel="onStageWheel"
         @pointerdown.capture="onStagePointerDown"
         @pointermove.capture="onStagePointerMove"
         @pointerup.capture="onStagePointerUp"
         @pointercancel.capture="onStagePointerUp"
-        @dblclick="onStageDblClick"
       >
         <!-- 图片：缩略图打底 → 原图淡入，整层跟着缩放/平移/滑动 -->
         <template v-if="item.kind === 'image'">

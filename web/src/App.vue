@@ -90,10 +90,14 @@ onScopeDispose(() => {
 })
 
 // 移动端账号面板与桌面账号菜单也是一层历史：按返回先收起它们，而不是直接退出当前页面
-useBackClose(computed(() => accountOpen.value || accountSheetOpen.value), () => {
-  accountOpen.value = false
-  accountSheetOpen.value = false
-})
+useBackClose(
+  computed(() => accountOpen.value || accountSheetOpen.value),
+  () => {
+    accountOpen.value = false
+    accountSheetOpen.value = false
+  },
+  () => 85,
+)
 
 const isPublic = computed(() => route.meta.public === true)
 

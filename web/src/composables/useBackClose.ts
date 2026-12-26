@@ -20,6 +20,8 @@ const MARK = '__asmodayBack'
 
 interface BackLayer {
   close: () => void
+  /** 视觉层级：返回键先关 z-index 最高的浮层，而不是最后注册的那个 */
+  zIndex: () => number
 }
 
 /** 打开中的浮层，栈顶 = 视觉最上层 = 返回键应该先关掉的那层 */
@@ -92,7 +94,8 @@ function onPopState() {
   trapArmed = false
   if (!layers.length) return
 
-  layers[layers.length - 1].close()
+  const top = layers.reduce((best, layer) => (layer.zIndex() >= best.zIndex() ? layer : best))
+  top.close()
 
   // close() 可能被用户取消（例如「有未保存的修改，确定关闭？」点取消），
   // 这时浮层仍然开着，必须等一轮响应式更新后重新支起哨兵，
@@ -113,9 +116,9 @@ function ensureListener() {
  *
  * @returns 释放函数：关闭浮层后必须调用，否则哨兵会永远留在历史里
  */
-export function registerBackLayer(close: () => void): () => void {
+export function registerBackLayer(close: () => void, zIndex: () => number = () => 0): () => void {
   ensureListener()
-  const layer: BackLayer = { close }
+  const layer: BackLayer = { close, zIndex }
   layers.push(layer)
   arm()
   return () => {
@@ -130,16 +133,20 @@ export function registerBackLayer(close: () => void): () => void {
 /**
  * 声明式写法：`isOpen` 为真期间接管系统返回，返回动作交给 `onBack`。
  *
- * 多层浮层可以并存（相册详情 → 灯箱），返回键按「后开先关」逐层退出。
+ * 多层浮层可以并存（相册详情 → 灯箱），返回键按视觉 z-index 从高到低逐层退出。
  */
-export function useBackClose(isOpen: MaybeRefOrGetter<boolean>, onBack: () => void): void {
+export function useBackClose(
+  isOpen: MaybeRefOrGetter<boolean>,
+  onBack: () => void,
+  zIndex: () => number = () => 0,
+): void {
   let release: (() => void) | null = null
 
   watch(
     () => toValue(isOpen),
     (open) => {
       if (open && !release) {
-        release = registerBackLayer(onBack)
+        release = registerBackLayer(onBack, zIndex)
         return
       }
       if (!open && release) {

@@ -535,6 +535,7 @@ body {
    两个页面才能同帧交叉（#app-scroll 已配 position: relative）。 */
 #app-scroll {
   position: relative;
+  overscroll-behavior: contain;
 }
 .route-fade-enter-active {
   transition: opacity 0.16s ease;

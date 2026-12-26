@@ -636,6 +636,7 @@ function scrollToTop() {
 useBackClose(
   computed(() => view.value === 'settings'),
   () => void showTasks(),
+  () => 20,
 )
 
 /** 侧边栏跳走同样要拦：草稿只在内存里，离开就没了 */
