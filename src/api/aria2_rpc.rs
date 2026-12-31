@@ -169,7 +169,7 @@ struct WsConnectionGuard;
 impl WsConnectionGuard {
     fn acquire() -> Option<Self> {
         WS_CONNECTIONS
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
                 (current < MAX_WS_CONNECTIONS).then_some(current + 1)
             })
             .ok()
