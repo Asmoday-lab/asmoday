@@ -70,5 +70,8 @@
   "E_INIT_REQUIRED": "The instance is not initialized yet",
   "SHARE_RATE_LIMITED": "Too many password attempts, please retry later",
   "E_TOO_MANY_REQUESTS": "Too many attempts, please try again later",
-  "E_OFFSET_MISMATCH": "Resume offset mismatch, please upload again"
+  "E_OFFSET_MISMATCH": "Resume offset mismatch, please upload again",
+  "E_PASSWORD_CHARSET": "Password may only use letters, digits and English symbols",
+  "E_UPLOAD_STALLED": "Upload stalled: no data received for 120 seconds",
+  "E_PASSWORD_CHANGE_REQUIRED": "Initial password must be changed before using the API"
 }

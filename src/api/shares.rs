@@ -22,6 +22,7 @@ use super::auth::AuthUser;
 use crate::AppState;
 use crate::core::auth::{hash_password, now_secs, random_token, verify_password_lenient};
 use crate::core::fs;
+use crate::core::path_guard;
 
 /// 细节型错误（4xx 参数类）
 fn error(status: StatusCode, message: impl Into<String>) -> Response {
@@ -394,7 +395,7 @@ fn resolve_sub(root: &std::path::Path, sub: Option<&str>) -> Result<PathBuf, Res
         .map_err(|_| error(StatusCode::NOT_FOUND, "分享目标已不存在"))?;
     let canonical = std::fs::canonicalize(&current)
         .map_err(|_| error(StatusCode::NOT_FOUND, "子路径不存在"))?;
-    if !canonical.starts_with(&canonical_root) {
+    if !path_guard::within(&canonical, &canonical_root) {
         return Err(error(StatusCode::FORBIDDEN, "子路径越出分享范围"));
     }
     Ok(canonical)
@@ -671,7 +672,6 @@ pub async fn list_entries(
                 })
                 .collect();
             Json(json!({
-                "path": listing.path,
                 "sub": sub,
                 "total": listing.total,
                 "has_more": listing.has_more,

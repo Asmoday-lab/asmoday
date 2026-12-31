@@ -70,5 +70,8 @@
   "E_INIT_REQUIRED": "系统尚未初始化",
   "SHARE_RATE_LIMITED": "口令尝试过于频繁，请稍后再试",
   "E_TOO_MANY_REQUESTS": "尝试过于频繁，请稍后再试",
-  "E_OFFSET_MISMATCH": "续传位置不一致，请重新上传"
+  "E_OFFSET_MISMATCH": "续传位置不一致，请重新上传",
+  "E_PASSWORD_CHARSET": "密码只能使用字母、数字和英文符号",
+  "E_UPLOAD_STALLED": "上传停滞：超过 120 秒未收到数据",
+  "E_PASSWORD_CHANGE_REQUIRED": "请先修改初始密码再使用"
 }
