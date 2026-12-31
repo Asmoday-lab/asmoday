@@ -129,21 +129,33 @@ async fn lookup(state: &AppState, id: &str) -> Result<ServiceConfig, Response> {
         })
 }
 
-fn build_target(base: &str, rest: &str, query: Option<&str>) -> String {
-    let base = base.trim_end_matches('/');
-    let rest = rest.trim_start_matches('/');
-    let mut url = if rest.is_empty() {
-        base.to_string()
-    } else {
-        format!("{base}/{rest}")
-    };
+/// 构造上游目标 URL（`base/rest[?query]`）。
+///
+/// `rest` 来自 axum 解码后的通配路径，`%2e%2e` 到这一步已经变成 `..`：直接
+/// 字符串拼接会被 `Url` 归一化顶出 `target_url` 自带的路径前缀（管理员用
+/// `http://host/app` 做租户隔离时等于绕过）。这里逐段校验并交给 `Url` 的
+/// 路径段接口重新编码：`..` 与反斜杠段直接拒绝（返回 None → 400），`.` 与空段
+/// 忽略；段内解码出的 `?` / `#` / `%` 会重新百分号编码，不会篡改 query 或片段。
+fn build_target(base: &str, rest: &str, query: Option<&str>) -> Option<String> {
+    let mut url = reqwest::Url::parse(base.trim_end_matches('/')).ok()?;
+    if !rest.is_empty() {
+        let mut segments = url.path_segments_mut().ok()?;
+        for segment in rest.split('/') {
+            if segment == "." || segment.is_empty() {
+                continue;
+            }
+            if segment == ".." || segment.contains('\\') {
+                return None;
+            }
+            segments.push(segment);
+        }
+    }
     if let Some(query) = query
         && !query.is_empty()
     {
-        url.push('?');
-        url.push_str(query);
+        url.set_query(Some(query));
     }
-    url
+    Some(url.into())
 }
 
 /// http(s):// → ws(s)://，WebSocket 上游连接要求 ws 方案
@@ -262,7 +274,15 @@ async fn dispatch(
         Err(response) => return response,
     };
 
-    let target = build_target(&service.target_url, &rest, uri.query());
+    let target = match build_target(&service.target_url, &rest, uri.query()) {
+        Some(target) => target,
+        None => {
+            return error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid proxy path: traversal segments are not allowed",
+            );
+        }
+    };
 
     // ---- WebSocket 透传 ----
     if is_websocket(&headers) {
@@ -551,5 +571,37 @@ mod tests {
 
         // 整条 CSP 只有 frame-ancestors：剥完为空，交给兜底逻辑
         assert!(strip_frame_ancestors("frame-ancestors 'self'").is_none());
+    }
+
+    #[test]
+    fn build_target_keeps_base_prefix_and_rejects_traversal() {
+        let base = "http://upstream:8080/app/";
+        // 正常拼接：基路径保留、rest 追加、query 保留
+        assert_eq!(
+            build_target(base, "api/v1/items", Some("page=2")),
+            Some("http://upstream:8080/app/api/v1/items?page=2".to_string())
+        );
+        // 空 rest 回到基地址（尾斜杠由 Url 规范化）
+        assert_eq!(
+            build_target("http://upstream:8080", "", None),
+            Some("http://upstream:8080/".to_string())
+        );
+        // ".." 段（axum 已把 %2e%2e 解码成 ..）直接拒绝，不能顶出 target_url 前缀
+        assert_eq!(build_target(base, "../admin", None), None);
+        assert_eq!(build_target(base, "a/../../admin", None), None);
+        assert_eq!(build_target(base, "..", None), None);
+        // 反斜杠段拒绝（部分上游/中间件把 \ 当路径分隔符）
+        assert_eq!(build_target(base, "..\\admin", None), None);
+        // 解码出的 ? / # 会被重新编码，不改变 query 语义
+        assert_eq!(
+            build_target(base, "a?x=1", None),
+            Some("http://upstream:8080/app/a%3Fx=1".to_string())
+        );
+        assert_eq!(
+            build_target(base, "a/./b", None),
+            Some("http://upstream:8080/app/a/b".to_string())
+        );
+        // 非法 base 不产出目标
+        assert_eq!(build_target("not a url", "x", None), None);
     }
 }

@@ -8,6 +8,11 @@
 //! 刷新后旧密钥下一次请求即失效。校验失败统一返回 aria2 语义的
 //! `{"code":1,"message":"Unauthorized"}`。
 //!
+//! WS 连接建立时拿不到密钥（AriaNg 的 WS URL 不带 token，密钥放在每条请求的
+//! `params[0]`），因此握手不拒绝匿名连接，但**未通过鉴权的连接收不到任何
+//! `aria2.on*` 通知**——必须先发来一条携带有效 token 的请求帧，才开始订阅推送；
+//! 刷新密钥后旧连接的推送立即停止；未鉴权连接 60 秒宽限期后断开，全局并发上限 64。
+//!
 //! 兼容面刻意收窄并**诚实声明**：`getVersion.enabledFeatures` 不含
 //! BitTorrent / Metalink / FTP，客户端会自动隐藏对应 UI，不留假入口。
 
@@ -16,6 +21,8 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::AppState;
 use crate::core::download::{RpcError, WindowList};
@@ -146,23 +153,73 @@ fn plain_error(status: StatusCode, message: &str) -> Response {
 // WebSocket：请求 + 通知推送
 // ---------------------------------------------------------------------------
 
+/// 并发 WS 连接上限：aria2 客户端通常只开 1~2 条；上限用于防止匿名连接
+/// 把文件描述符与内存堆满。
+const MAX_WS_CONNECTIONS: usize = 64;
+
+/// 未鉴权连接的宽限期：合法客户端连上后立刻会发首条带 token 的请求，
+/// 60 秒还没鉴权的一律断开，避免匿名长连接占住名额。
+const WS_AUTH_GRACE: Duration = Duration::from_secs(60);
+
+static WS_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// 连接槽位守卫：Drop 时归还计数，异常断开也不会泄漏名额。
+struct WsConnectionGuard;
+
+impl WsConnectionGuard {
+    fn acquire() -> Option<Self> {
+        WS_CONNECTIONS
+            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |current| {
+                (current < MAX_WS_CONNECTIONS).then_some(current + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for WsConnectionGuard {
+    fn drop(&mut self) {
+        WS_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 async fn websocket(state: AppState, request: Request) -> Response {
+    let Some(guard) = WsConnectionGuard::acquire() else {
+        return plain_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many websocket connections",
+        );
+    };
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
         Ok(upgrade) => upgrade,
         Err(_) => return plain_error(StatusCode::BAD_REQUEST, "expected websocket upgrade"),
     };
-    upgrade.on_upgrade(move |socket| ws_loop(state, socket))
+    upgrade.on_upgrade(move |socket| async move {
+        let _guard = guard;
+        ws_loop(state, socket).await;
+    })
 }
 
 async fn ws_loop(state: AppState, mut socket: WebSocket) {
     let mut events = state.downloads.subscribe();
+    // 通知订阅与鉴权绑定：握手阶段拿不到密钥，只有发出过一条携带有效 token 的
+    // 请求帧之后才开始推送 aria2.on* 通知；未鉴权连接只会收到请求的响应。
+    // 同时记下认证时的密钥，管理员刷新密钥后旧连接的通知立即停止。
+    let mut authorized_secret: Option<String> = None;
+    let auth_deadline = tokio::time::Instant::now() + WS_AUTH_GRACE;
     loop {
         tokio::select! {
             // 任务事件 → aria2.on* 通知
             notification = events.recv() => {
                 match notification {
                     Ok((gid, event)) => {
+                        let still_authorized = authorized_secret
+                            .as_deref()
+                            .is_some_and(|secret| secret == state.downloads.secret());
+                        if !still_authorized {
+                            continue;
+                        }
                         let payload = json!({
                             "jsonrpc": "2.0",
                             "method": event.method(),
@@ -194,7 +251,12 @@ async fn ws_loop(state: AppState, mut socket: WebSocket) {
                                 continue;
                             }
                         };
+                        // 分派会消费 parsed，先判定本帧是否携带有效 token
+                        let authenticated = frame_authorized(&state, &parsed);
                         let response = dispatch_value(&state, parsed).await;
+                        if authenticated {
+                            authorized_secret = Some(state.downloads.secret());
+                        }
                         if socket
                             .send(Message::Text(response.to_string().into()))
                             .await
@@ -212,6 +274,11 @@ async fn ws_loop(state: AppState, mut socket: WebSocket) {
                     Some(Ok(_)) => {} // 二进制帧不是本协议的一部分
                     Some(Err(_)) => break,
                 }
+            }
+            // 未鉴权连接超过宽限期直接断开（鉴权后本分支禁用）
+            _ = tokio::time::sleep_until(auth_deadline), if authorized_secret.is_none() => {
+                let _ = socket.send(Message::Close(None)).await;
+                break;
             }
         }
     }
@@ -260,18 +327,11 @@ async fn call(state: &AppState, method: &str, params: Vec<Value>, id: &Value) ->
     // 只认外层 token 会让整个任务列表查询返回 Unauthorized —— 而左侧计数
     // 来自独立的 getGlobalStat（它带 token），于是表现为「有数量、没列表」。
     let outer_token = params.first().and_then(Value::as_str);
-    let authorized = match outer_token {
-        Some(token) => state.downloads.secret_matches(token),
-        None if method == "system.multicall" => params
-            .first()
-            .and_then(Value::as_array)
-            .and_then(|calls| nested_tokens(calls))
-            .is_some_and(|tokens| {
-                tokens
-                    .iter()
-                    .all(|token| state.downloads.secret_matches(token))
-            }),
-        _ => false,
+    let authorized = match authorized_tokens(method, &params) {
+        Some(tokens) => tokens
+            .iter()
+            .all(|token| state.downloads.secret_matches(token)),
+        None => false,
     };
     if !authorized {
         return rpc_fault_json(id.clone(), 1, "Unauthorized".to_string());
@@ -664,6 +724,49 @@ fn unknown_gid(gid: &str) -> RpcError {
 // 参数解析小工具
 // ---------------------------------------------------------------------------
 
+/// 一条请求携带的 token 候选（外层 `params[0]` 优先；AriaNg 的 `system.multicall`
+/// 把 token 放在每个子调用的 `params[0]`）。`None` 表示请求里没有可校验的 token。
+/// `call` 与 WS 通知鉴权共用这一份判定，避免两处口径漂移。
+fn authorized_tokens<'a>(method: &str, params: &'a [Value]) -> Option<Vec<&'a str>> {
+    if let Some(token) = params.first().and_then(Value::as_str) {
+        return Some(vec![token]);
+    }
+    if method == "system.multicall" {
+        return params
+            .first()
+            .and_then(Value::as_array)
+            .and_then(|calls| nested_tokens(calls));
+    }
+    None
+}
+
+/// 一帧 WebSocket 请求（单个请求或批量数组）里是否至少有一条携带有效 token 的
+/// 请求。只有通过这条判定的连接才会开启 `aria2.on*` 通知推送。
+fn frame_authorized(state: &AppState, value: &Value) -> bool {
+    match value {
+        Value::Array(batch) => batch.iter().any(|item| request_authorized(state, item)),
+        single => request_authorized(state, single),
+    }
+}
+
+fn request_authorized(state: &AppState, request: &Value) -> bool {
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let params = request
+        .get("params")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    match authorized_tokens(method, params) {
+        Some(tokens) => tokens
+            .iter()
+            .all(|token| state.downloads.secret_matches(token)),
+        None => false,
+    }
+}
+
 /// AriaNg 形态的 multicall：token 在每个子调用的 params[0]。
 /// 只有「非空且每个子调用都有字符串首项」才算形态合法；token 本身是否有效
 /// 由调用方逐个交给 `secret_matches` 校验。
@@ -942,5 +1045,38 @@ mod tests {
         assert_eq!(arg_i64(&[json!(-1), json!(1000)], 0).unwrap(), -1);
         assert_eq!(arg_i64(&[json!(0), json!(1000)], 0).unwrap(), 0);
         assert!(arg_i64(&[json!("token:s1")], 0).is_err());
+    }
+
+    /// WS 通知鉴权与 `call` 共用 `authorized_tokens`：外层 token 与 AriaNg 的
+    /// 内层 multicall token 都要认；缺 token 的请求不给出候选。
+    #[test]
+    fn authorized_tokens_cover_outer_and_multicall() {
+        let outer = [json!("token:s1")];
+        assert_eq!(
+            authorized_tokens("aria2.tellActive", &outer),
+            Some(vec!["token:s1"])
+        );
+        let gid_only = [json!(["gid"])];
+        assert_eq!(authorized_tokens("aria2.tellActive", &gid_only), None);
+        assert_eq!(authorized_tokens("aria2.tellActive", &[]), None);
+
+        let calls = [
+            json!({"methodName": "aria2.tellActive", "params": ["token:s1"]}),
+            json!({"methodName": "aria2.tellStopped", "params": ["token:s1", -1, 1000]}),
+        ];
+        assert_eq!(
+            authorized_tokens("system.multicall", &calls),
+            Some(vec!["token:s1", "token:s1"])
+        );
+
+        // 任一子调用缺 token：整批不算已鉴权
+        let mixed = [
+            json!({"methodName": "aria2.tellActive", "params": ["token:s1"]}),
+            json!({"methodName": "system.listMethods", "params": []}),
+        ];
+        assert_eq!(authorized_tokens("system.multicall", &mixed), None);
+        // 只有 multicall 形态才看内层，普通方法不会把方法数组当 token
+        let nested = [json!([{"methodName": "aria2.tellActive"}])];
+        assert_eq!(authorized_tokens("aria2.tellActive", &nested), None);
     }
 }
