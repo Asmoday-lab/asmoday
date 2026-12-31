@@ -361,13 +361,16 @@ pub struct TaskHandle {
 
 impl TaskHandle {
     fn current_token(&self) -> CancellationToken {
-        self.cancel.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        let guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
+        guard.clone()
     }
     fn cancel_current(&self) {
-        self.cancel.lock().unwrap_or_else(|e| e.into_inner()).cancel();
+        let guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
+        guard.cancel();
     }
     fn reset_token(&self) {
-        *self.cancel.lock().unwrap_or_else(|e| e.into_inner()) = CancellationToken::new();
+        let mut guard = self.cancel.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = CancellationToken::new();
     }
     fn mark_purge_files(&self) {
         self.purge_files.store(true, Ordering::Relaxed);
