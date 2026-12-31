@@ -1065,7 +1065,7 @@ mod tests {
             json!({"methodName": "aria2.tellStopped", "params": ["token:s1", -1, 1000]}),
         ];
         assert_eq!(
-            authorized_tokens("system.multicall", &calls),
+            authorized_tokens("system.multicall", &[json!(calls)]),
             Some(vec!["token:s1", "token:s1"])
         );
 
@@ -1074,7 +1074,7 @@ mod tests {
             json!({"methodName": "aria2.tellActive", "params": ["token:s1"]}),
             json!({"methodName": "system.listMethods", "params": []}),
         ];
-        assert_eq!(authorized_tokens("system.multicall", &mixed), None);
+        assert_eq!(authorized_tokens("system.multicall", &[json!(mixed)]), None);
         // 只有 multicall 形态才看内层，普通方法不会把方法数组当 token
         let nested = [json!([{"methodName": "aria2.tellActive"}])];
         assert_eq!(authorized_tokens("aria2.tellActive", &nested), None);
