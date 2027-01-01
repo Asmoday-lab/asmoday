@@ -1255,6 +1255,8 @@ interface EditorState {
 }
 
 const editor = ref<EditorState | null>(null)
+/** 编辑器暴露的保存前处理（默认关的清理行尾空白 / 补末尾换行） */
+const codeEditorRef = ref<{ applySaveHygiene: () => void } | null>(null)
 /** 编码 / 换行符下拉菜单 */
 const metaMenu = ref(false)
 /** 只读预览面板（Markdown / CSV / PDF / 不支持格式） */
@@ -2082,12 +2084,15 @@ async function saveEditor(): Promise<boolean> {
   state.saving = true
   state.error = null
   try {
-    const result = await filesApi.saveText(state.path, state.content, {
+    // 保存卫生偏好默认关闭；开启时先在编辑器里走事务改文档，保证可撤销且 content 同步
+    codeEditorRef.value?.applySaveHygiene()
+    const content = state.content
+    const result = await filesApi.saveText(state.path, content, {
       encoding: state.encoding,
       eol: state.eol,
       bom: state.hasBom,
     })
-    state.original = state.content
+    state.original = content
     // 以服务端实际落盘的风格为准（例如 GBK 不支持 BOM 时会被忽略）
     state.encoding = result.encoding
     state.encodingOriginal = result.encoding
@@ -2725,7 +2730,7 @@ onBeforeUnmount(() => {
             </option>
           </select>
 
-          <EditorMenu />
+          <EditorMenu :language="editor.language" />
 
           <button
             type="button"
@@ -2792,9 +2797,11 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <CodeEditor
+            ref="codeEditorRef"
             :content="editor.content"
             :language="editor.language"
             :dark="isDark"
+            :eol="editor.eol"
             @change="onEditorChange"
             @save="saveEditor"
           />

@@ -98,6 +98,13 @@
       "wrap": "自动换行",
       "lineNumbers": "显示行号",
       "activeLine": "高亮当前行",
+      "showSpaces": "显示空格与制表符",
+      "showEol": "显示换行符",
+      "indentWithTabs": "使用 Tab 缩进",
+      "trimOnSave": "保存时清理行尾空白",
+      "finalNewline": "保存时补末尾换行",
+      "autocomplete": "自动补全",
+      "sqlDialect": "SQL 方言",
       "tabSize": "Tab 宽度",
       "fontSize": "字号",
       "shortcuts": "Ctrl+F 查找 · Ctrl+H 替换 · Ctrl+G 跳转行"

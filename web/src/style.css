@@ -14,6 +14,10 @@
   --bg-card-hover: rgba(45, 49, 60, 0.8);
   --text-main: #f8fafc;
   --text-muted: #94a3b8;
+  /* 编辑器空白符标记（CodeEditor 的 EditorView.theme 使用）：比 --text-muted 更淡，
+     否则每个空格一粒圆点、每个 Tab 一支箭头，密度高到会跟正文抢注意力 */
+  --editor-ws-dot: rgba(148, 163, 184, 0.38);
+  --editor-ws-tab: rgba(148, 163, 184, 0.5);
   --border-color: rgba(255, 255, 255, 0.08);
   --accent: #6366f1;
   --accent-soft: rgba(99, 102, 241, 0.14);
@@ -67,6 +71,8 @@
   --bg-card-hover: #fafafe;
   --text-main: #1c1c22;
   --text-muted: #62627a;
+  --editor-ws-dot: rgba(98, 98, 122, 0.34);
+  --editor-ws-tab: rgba(98, 98, 122, 0.45);
   --border-color: rgba(28, 28, 40, 0.1);
   --accent: #4f46e5;
   --accent-soft: rgba(79, 70, 229, 0.1);

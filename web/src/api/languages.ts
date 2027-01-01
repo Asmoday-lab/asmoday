@@ -20,6 +20,7 @@ export type LanguageKey =
   | 'html'
   | 'css'
   | 'scss'
+  | 'stylus'
   | 'javascript'
   | 'typescript'
   | 'jsx'
@@ -72,7 +73,8 @@ export const LANGUAGES: LanguageOption[] = [
   { key: 'properties', label: 'Properties / INI' },
   { key: 'html', label: 'HTML' },
   { key: 'css', label: 'CSS' },
-  { key: 'scss', label: 'SCSS / Sass / Less' },
+  { key: 'scss', label: 'SCSS / Sass' },
+  { key: 'stylus', label: 'Stylus' },
   { key: 'javascript', label: 'JavaScript' },
   { key: 'typescript', label: 'TypeScript' },
   { key: 'jsx', label: 'JSX' },
@@ -112,7 +114,6 @@ const BY_EXT: Record<string, LanguageKey> = {
   plist: 'xml',
   xsd: 'xml',
   toml: 'toml',
-  lock: 'toml',
   csv: 'csv',
   tsv: 'csv',
   ini: 'properties',
@@ -126,8 +127,8 @@ const BY_EXT: Record<string, LanguageKey> = {
   css: 'css',
   scss: 'scss',
   sass: 'scss',
-  less: 'scss',
-  styl: 'scss',
+  less: 'css',
+  styl: 'stylus',
   js: 'javascript',
   mjs: 'javascript',
   cjs: 'javascript',
@@ -165,7 +166,7 @@ const BY_EXT: Record<string, LanguageKey> = {
   ps1: 'powershell',
   psm1: 'powershell',
   psd1: 'powershell',
-  conf: 'nginx',
+  conf: 'properties',
   sql: 'sql',
   md: 'markdown',
   markdown: 'markdown',
@@ -185,9 +186,12 @@ const BY_NAME: { pattern: RegExp; key: LanguageKey }[] = [
   { pattern: /^makefile\.(am|in)$/i, key: 'makefile' },
   // `.env` / `.env.local`：KEY=VALUE，按 properties 高亮
   { pattern: /^\.env(\.[\w-]+)?$/i, key: 'properties' },
+  // nginx 配置按文件名识别；通用 .conf 走 properties 兜底，避免 redis / supervisord 被误判
   { pattern: /\.nginx\.conf$/i, key: 'nginx' },
   { pattern: /^nginx\.conf$/i, key: 'nginx' },
-  { pattern: /^cargo\.lock$/i, key: 'toml' },
+  // .lock 不再一律按 TOML：只认已知格式的锁文件，其余落回纯文本
+  { pattern: /^(cargo|poetry|uv)\.lock$/i, key: 'toml' },
+  { pattern: /^(pipfile|composer)\.lock$/i, key: 'json' },
 ]
 
 /** 依据文件名判定语言；未命中返回 plain（不强加高亮）。 */

@@ -98,6 +98,13 @@
       "wrap": "Soft wrap",
       "lineNumbers": "Line numbers",
       "activeLine": "Highlight active line",
+      "showSpaces": "Show spaces and tabs",
+      "showEol": "Show line endings",
+      "indentWithTabs": "Indent with tabs",
+      "trimOnSave": "Trim trailing whitespace on save",
+      "finalNewline": "Ensure final newline on save",
+      "autocomplete": "Autocomplete",
+      "sqlDialect": "SQL dialect",
       "tabSize": "Tab size",
       "fontSize": "Font size",
       "shortcuts": "Ctrl+F find · Ctrl+H replace · Ctrl+G go to line"
