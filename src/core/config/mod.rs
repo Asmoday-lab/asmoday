@@ -19,10 +19,7 @@ mod validate;
 mod watch;
 
 pub use self::template::DEFAULT_CONFIG_TOML;
-pub use self::watch::{
-    WatchSuspend, apply_bt_runtime, apply_side_effects, bt_runtime_changed, spawn_watcher,
-    suspend_watch, write_if_changed,
-};
+pub use self::watch::{apply_bt_runtime, apply_side_effects, spawn_watcher, write_if_changed};
 
 /// 默认配置文件名（相对二进制所在目录）。
 pub const CONFIG_FILENAME: &str = "config.toml";
@@ -36,6 +33,10 @@ pub const DEFAULT_UPLOAD_RETRY_COUNT: u64 = 5;
 /// 单个分片自动重试上限：防止误填把失败任务无限拖住
 pub const MAX_UPLOAD_RETRY_COUNT: u64 = 20;
 
+/// 根配置结构。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[derive(Default)]
 pub struct Config {
     pub server: ServerConfig,
     pub auth: AuthConfig,
