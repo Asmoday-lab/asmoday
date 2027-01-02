@@ -68,7 +68,7 @@ tar -xzf asmoday-*.tar.gz && chmod +x asmoday
 asmoday.exe
 ```
 
-Open `http://127.0.0.1:4242`, sign in with the **one-time password printed in the console** (no username anywhere in the web UI), then set your real password in the prompt that appears. The banner also prints the address as a terminal hyperlink — Ctrl/⌘+click it in Windows Terminal, iTerm2 or the VS Code terminal; the legacy console you get by double-clicking the exe cannot open links — copy that address into your browser. With `host = "0.0.0.0"` the startup log also prints a second `network:` line with the LAN address other devices should use. Missed the password? As long as no real password has been set yet, restarting the process **issues a fresh one** (the old one stops working) and prints the banner again.
+Open `http://127.0.0.1:4242`, sign in with the **one-time password printed in the console** (no username anywhere in the web UI), then set your real password in the prompt that appears. The banner also prints the address as a terminal hyperlink — Ctrl/⌘+click it in Windows Terminal, iTerm2 or the VS Code terminal; the legacy console you get by double-clicking the exe cannot open links — copy that address into your browser. With `host = "0.0.0.0"`, `"::"` or `"auto"` (all three mean all interfaces and prefer a dual-stack IPv4 + IPv6 socket) the startup log also prints a second `network:` line with the LAN address other devices should use. Missed the password? As long as no real password has been set yet, restarting the process **issues a fresh one** (the old one stops working) and prints the banner again.
 
 The first start writes `config.toml` and `data/` **next to the executable** (never into the project directory you launched from). With no mount configured, the **executable's directory** is used as a fallback root; to manage other disks, add a mount under Settings → Advanced or edit the config:
 
@@ -111,7 +111,7 @@ docker run -d --name asmoday \
   asmoday
 ```
 
-The image ships `ASMODAY_HOST=auto`: it tries the IPv6 dual-stack socket first and falls back to `0.0.0.0` when the environment has no IPv6 (Docker's default bridge is IPv4-only). Do not hardcode `::` there -- the process cannot bind at all; `0.0.0.0` on the other hand loses IPv6 on a dual-stack host.
+The image ships `ASMODAY_HOST=auto`, which is equivalent to `0.0.0.0` / `::`: it binds a dual-stack IPv4 + IPv6 socket when possible and falls back to `0.0.0.0` when the environment has no IPv6 (Docker's default bridge is IPv4-only), so any of the three wildcard forms works in containers.
 
 - Ports: `4242` web UI / API, `6881` BitTorrent TCP + UDP
 - Volume: `/data` holds `config.toml`, `asmoday.db`, `thumbnails/` and `downloads/`
@@ -165,7 +165,7 @@ Configuration is TOML. Resolution order: `-c` flag → `ASMODAY_CONFIG_PATH` →
 
 ```toml
 [server]
-host = "127.0.0.1"          # loopback by default; 0.0.0.0 / :: for LAN access
+host = "127.0.0.1"          # loopback by default; 0.0.0.0 / :: for LAN or public access
 port = 4242
 
 [media]
@@ -224,7 +224,7 @@ Run `asmoday --reset-password` on the server — there is no passwordless backdo
 WebDAV accepts tokens only. Create one under Settings → Security, set the client's username to the token name and the password to the `asm_…` token. The admin login password is rejected by design, and deleting or expiring a token cuts existing clients off immediately.
 
 **Other devices on my LAN cannot connect.**
-The default listens on loopback only (`[server].host = "127.0.0.1"`). Set it to `0.0.0.0` (or `::`) and allow the port in the firewall; keep `127.0.0.1` behind a reverse proxy.
+The default listens on loopback only (`[server].host = "127.0.0.1"`). Set it to `0.0.0.0`, `::` or `auto` (all three mean all interfaces; dual-stack when IPv6 is available) and allow the port in the firewall; keep `127.0.0.1` behind a reverse proxy.
 
 **The port is already in use.**
 Override it with `asmoday -p 8080`, or change `[server].port`.

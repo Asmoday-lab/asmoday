@@ -787,7 +787,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         crate::log_info!(
             "listening on {addr}{stack} (all interfaces; put a reverse proxy in front for public access)"
         );
-        // 设计文档 v2.7.0 6.x：全接口监听（0.0.0.0 / ::）且未启用 SSL 必须输出规范 WARN
+        // 设计文档 v2.7.0 6.x：全接口监听（0.0.0.0 / :: / auto）且未启用 SSL 必须输出规范 WARN
         if !listen.1 {
             crate::log_warn!(
                 "listening on all interfaces without SSL. If you plan to expose this to the internet, please use a reverse proxy like Caddy/Nginx with HTTPS."
@@ -904,6 +904,9 @@ struct AccessUrls {
 /// 通配地址不能直接给人点：浏览器打开 `http://0.0.0.0:4242` 会被拒（v4.9.42），
 /// 所以本机那条换成 `localhost`；绑具体网卡地址时原样用它。`base_url` 已经是
 /// 完整 URL 时直接用它（反代场景，本机/局域网都是同一个域名）。
+///
+/// 所有通配写法（`0.0.0.0` / `::` / `auto`）链接形态一致：本机 `localhost`，局域网
+/// 另探一条默认路由网卡地址（v4 优先，纯 IPv6 网络回落到 v6）。
 fn access_urls(server: &core::config::ServerConfig) -> AccessUrls {
     let base = server.proxy.base_url.trim();
     if base.starts_with("http://") || base.starts_with("https://") {
@@ -915,40 +918,36 @@ fn access_urls(server: &core::config::ServerConfig) -> AccessUrls {
     }
     let scheme = if server.ssl.enabled { "https" } else { "http" };
     let suffix = base.trim_end_matches('/');
-    let build = |host: &str| format!("{scheme}://{host}:{}{suffix}", server.port);
+    let port = server.port;
+    // SocketAddr 的 Display 自带 IPv6 方括号，正好直接拼进 URL
+    let build_ip = |ip: std::net::IpAddr| {
+        format!("{scheme}://{}{suffix}", std::net::SocketAddr::new(ip, port))
+    };
+    let build_host = |host: &str| format!("{scheme}://{host}:{port}{suffix}");
 
     let host = server.host.trim();
-    // `auto` 的落点只有三种：双栈 → 纯 IPv4 → 回环。前两种都是通配地址，
-    // 链接形态与 `0.0.0.0` 完全一致（本机给 localhost，再探一条局域网地址）；
-    // 第三种只在容器里连 IPv4 都绑不上时才可能出现，那时没有第二条链接可给。
-    if host.eq_ignore_ascii_case("auto") {
+    let wildcard = host.eq_ignore_ascii_case("auto")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_unspecified());
+    if wildcard {
         return AccessUrls {
-            local: build("localhost"),
-            network: lan_ip().map(|ip| build(&ip.to_string())),
+            local: build_host("localhost"),
+            network: lan_ip().map(build_ip),
         };
     }
     match host.parse::<std::net::IpAddr>() {
-        // 通配地址：本机走 localhost，局域网地址实测（0.0.0.0 本身谁都连不上）
-        Ok(ip) if ip.is_unspecified() => AccessUrls {
-            local: build("localhost"),
-            network: lan_ip().map(|ip| build(&ip.to_string())),
-        },
         Ok(ip) if ip.is_loopback() => AccessUrls {
-            local: build("localhost"),
-            network: None,
-        },
-        // IPv6 字面量在 URL 里必须加方括号，否则解析器会把端口当成地址的一部分
-        Ok(std::net::IpAddr::V6(ip)) => AccessUrls {
-            local: build(&format!("[{ip}]")),
+            local: build_host("localhost"),
             network: None,
         },
         Ok(ip) => AccessUrls {
-            local: build(&ip.to_string()),
+            local: build_ip(ip),
             network: None,
         },
         // 配置校验只放行 IP 字面量，这里兜底主机名 / 空值
         Err(_) => AccessUrls {
-            local: build(if host.is_empty() { "localhost" } else { host }),
+            local: build_host(if host.is_empty() { "localhost" } else { host }),
             network: None,
         },
     }
@@ -959,15 +958,21 @@ fn access_urls(server: &core::config::ServerConfig) -> AccessUrls {
 /// 不用 `getifaddrs` / `GetAdaptersAddresses`：那要按平台写两套 unsafe，还得在
 /// 代理容器 / VPN / 多网卡里挑「哪块才算局域网」。这里要回答的只是「别的设备大概
 /// 该填哪个地址」，默认路由那块网卡就够（Vite / Next 也只打一条 Network）。
+///
+/// 先探 IPv4，没有默认 IPv4 路由（纯 IPv6 网络，如只有 AAAA 的家庭宽带）再探
+/// IPv6；两条都没有就返回 None。
 fn lan_ip() -> Option<std::net::IpAddr> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    // TEST-NET-1（RFC 5737，保留给文档）：没有默认路由时这里返回 ENETUNREACH，
-    // 有路由时也只完成绑定/选路，不会真的发出一个包
-    socket.connect("192.0.2.1:9").ok()?;
-    match socket.local_addr().ok()?.ip() {
-        ip if ip.is_loopback() || ip.is_unspecified() => None,
-        ip => Some(ip),
-    }
+    let probe = |bind: &str, target: &str| -> Option<std::net::IpAddr> {
+        let socket = std::net::UdpSocket::bind(bind).ok()?;
+        // TEST-NET-1 / 2001:db8::/32（RFC 5737 / 3849，保留给文档）：只完成选路，
+        // 不会真的发出一个包；没有对应默认路由时 connect 直接失败。
+        socket.connect(target).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            ip if ip.is_loopback() || ip.is_unspecified() => None,
+            ip => Some(ip),
+        }
+    };
+    probe("0.0.0.0:0", "192.0.2.1:9").or_else(|| probe("[::]:0", "[2001:db8::1]:9"))
 }
 
 /// 双击 exe 打开的**经典 conhost** 不实现 OSC 8：文本就是一堆字符，点不动。
@@ -1076,36 +1081,38 @@ fn bind_hint(err: &std::io::Error) -> &'static str {
 
 /// 监听地址的解析结果。
 ///
-/// `auto` 只服务一种场景：**不知道运行环境有没有 IPv6**。首当其冲是 Docker 的
-/// 默认 bridge 网络——那里压根没有 IPv6 地址，`bind("[::]:p")` 直接 EADDRNOTAVAIL，
-/// 进程起不来；而这个错误在宿主机上永远复现不了（开发机的 ::1 永远在）。
+/// 通配地址（`0.0.0.0` / `::` / `auto`）统一表示「所有接口」，行为对齐社区主流
+/// （Go `net.Listen("tcp", ":p")`、Node `server.listen(p)`、systemd `ListenStream=p`、
+/// Docker `-p`）：**优先双栈**（`::` + `IPV6_V6ONLY=0`，一次覆盖 IPv4 与 IPv6），
+/// 环境根本没有 IPv6 时退回 `0.0.0.0`。Docker 默认 bridge 就是这种环境：
+/// `bind("[::]:p")` 直接 EAFNOSUPPORT/EADDRNOTAVAIL，而开发机永远复现不了。
 ///
-/// 显式写 `::` 也走同一条降级链（只降一级到 `0.0.0.0`）：用户要的是「对外监听」，
-/// 环境给不了双栈就给 v4，而不是让一个能跑的服务起不来。
+/// 只有「协议族不可用」才降级；端口被占、权限不足照常直接失败，不换地址掩盖原因。
+/// `auto` 作为历史写法保留，语义与其他通配地址相同。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BindPlan {
-    /// `::`：双栈（显式关掉 `IPV6_V6ONLY`），v4 连接的 peer 是 `::ffff:a.b.c.d`
-    DualStack,
-    /// `auto`：`::` → `0.0.0.0` → `127.0.0.1`，逐级降级
-    Auto,
-    /// 具体地址（`0.0.0.0` / `127.0.0.1` / 具体网卡），绑不上就是绑不上
+    /// 所有接口：`::`（显式关掉 `IPV6_V6ONLY`，v4 连接 peer 是 `::ffff:a.b.c.d`）
+    /// → 环境没有 IPv6 时退 `0.0.0.0`
+    Wildcard,
+    /// 具体地址（`127.0.0.1` / `::1` / 具体网卡）：只绑这一个，绑不上就是绑不上
     Addr(std::net::IpAddr),
 }
 
 fn parse_bind_plan(raw: &str) -> Result<BindPlan, String> {
     let text = raw.trim();
     if text.eq_ignore_ascii_case("auto") {
-        return Ok(BindPlan::Auto);
+        return Ok(BindPlan::Wildcard);
     }
     let ip: std::net::IpAddr = text.parse().map_err(|_| {
         format!(
             "invalid listen address {text:?}: expected an IP literal \
-             (0.0.0.0, 127.0.0.1, 192.168.1.10, ::) or \"auto\""
+             (127.0.0.1, 0.0.0.0, 192.168.1.10, ::) or \"auto\""
         )
     })?;
-    Ok(match ip {
-        std::net::IpAddr::V6(v6) if v6.is_unspecified() => BindPlan::DualStack,
-        other => BindPlan::Addr(other),
+    Ok(if ip.is_unspecified() {
+        BindPlan::Wildcard
+    } else {
+        BindPlan::Addr(ip)
     })
 }
 
@@ -1206,14 +1213,9 @@ async fn bind_listener(
     use std::net::{Ipv4Addr, Ipv6Addr};
 
     let candidates: Vec<SocketAddr> = match plan {
-        BindPlan::DualStack => vec![
+        BindPlan::Wildcard => vec![
             SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
             SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-        ],
-        BindPlan::Auto => vec![
-            SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
-            SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)),
-            SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
         ],
         BindPlan::Addr(ip) => vec![SocketAddr::new(ip, port)],
     };
@@ -1929,18 +1931,19 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
 
-    /// 监听地址解析（v4.9.53）：`auto` 是唯一允许降级的写法。
+    /// 监听地址解析：`auto` / `0.0.0.0` / `::` 统一为 Wildcard（双栈优先，无 IPv6
+    /// 退 v4）；具体 IP 才精确绑单地址。
     #[test]
-    fn bind_plan_parses_auto_and_ip_literals() {
+    fn bind_plan_unifies_wildcards_and_keeps_specific_addresses() {
         use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-        assert_eq!(parse_bind_plan("auto").unwrap(), BindPlan::Auto);
-        assert_eq!(parse_bind_plan("AUTO ").unwrap(), BindPlan::Auto);
-        assert_eq!(parse_bind_plan("::").unwrap(), BindPlan::DualStack);
-        assert_eq!(
-            parse_bind_plan("0.0.0.0").unwrap(),
-            BindPlan::Addr(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
-        );
+        for wildcard in ["auto", "AUTO ", "::", "0.0.0.0", " 0.0.0.0 "] {
+            assert_eq!(
+                parse_bind_plan(wildcard).unwrap(),
+                BindPlan::Wildcard,
+                "{wildcard:?}"
+            );
+        }
         assert_eq!(
             parse_bind_plan("127.0.0.1").unwrap(),
             BindPlan::Addr(IpAddr::V4(Ipv4Addr::LOCALHOST))
@@ -1948,6 +1951,10 @@ mod tests {
         assert_eq!(
             parse_bind_plan("::1").unwrap(),
             BindPlan::Addr(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
+        assert_eq!(
+            parse_bind_plan("192.168.1.10").unwrap(),
+            BindPlan::Addr(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)))
         );
         // 主机名不是合法值：解析失败会拖成「启动时卡住等 DNS」，不如直接拒绝
         for bad in ["localhost", "", "0.0.0.0:4242"] {
@@ -2016,18 +2023,23 @@ mod tests {
         );
     }
 
-    /// `auto` 的链接形态与通配地址一致：本机 localhost，局域网另给一条
+    /// 所有通配写法（`auto` / `0.0.0.0` / `::`）链接形态一致：本机 localhost，
+    /// 局域网另给一条（v4 优先，纯 IPv6 网络时为带方括号的 v6 地址）。
     #[test]
-    fn auto_host_advertises_local_and_lan() {
-        let mut config = core::config::Config::default();
-        config.server.host = "auto".to_string();
-        config.validate().expect("auto 必须被配置校验放行");
+    fn wildcard_hosts_advertise_local_and_lan() {
+        for wildcard in ["auto", "0.0.0.0", "::"] {
+            let mut config = core::config::Config::default();
+            config.server.host = wildcard.to_string();
+            config.validate().expect("通配写法必须被配置校验放行");
 
-        let urls = access_urls(&config.server);
-        assert_eq!(urls.local, "http://localhost:4242");
-        if let Some(network) = urls.network {
-            assert!(network.starts_with("http://"), "{network}");
-            assert!(!network.contains("0.0.0.0"), "{network}");
+            let urls = access_urls(&config.server);
+            assert_eq!(urls.local, "http://localhost:4242", "{wildcard}");
+            if let Some(network) = urls.network {
+                assert!(network.starts_with("http://"), "{wildcard}: {network}");
+                assert!(network.ends_with(":4242"), "{wildcard}: {network}");
+                assert!(!network.contains("0.0.0.0"), "{wildcard}: {network}");
+                assert!(!network.contains("localhost"), "{wildcard}: {network}");
+            }
         }
     }
 
@@ -2054,9 +2066,9 @@ mod tests {
         // 只监听回环时，报任何局域网地址都是假的
         assert!(urls.network.is_none());
 
-        // 0.0.0.0 / ::：本机那条仍是 localhost（浏览器拒绝 http://0.0.0.0:4242），
+        // 0.0.0.0 / :: / auto：本机那条仍是 localhost（浏览器拒绝 http://0.0.0.0:4242），
         // 局域网那条要么是探测到的网卡地址，要么没有 —— 绝不能把通配地址打给人
-        for wildcard in ["0.0.0.0", "::"] {
+        for wildcard in ["0.0.0.0", "::", "auto"] {
             server.host = wildcard.to_string();
             let urls = access_urls(&server);
             assert_eq!(urls.local, "http://localhost:4242");

@@ -26,11 +26,12 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# Asmoday configuration (TOML).
 
 [server]
 # Listen address. Default "127.0.0.1": loopback only, reachable from this machine.
-# Use "0.0.0.0" to serve the LAN, or "::" for IPv4 + IPv6. When exposing it to
-# the internet, put a reverse proxy (Caddy/Nginx) in front.
-# "auto" tries "::" (dual stack) first and falls back to "0.0.0.0" when the
-# environment has no IPv6 -- the right choice for containers (Docker's default
-# bridge network is IPv4-only, where a literal "::" cannot be bound at all).
+# "0.0.0.0", "::" and "auto" all mean all interfaces: the server binds a
+# dual-stack socket (IPv4 + IPv6) when the environment supports it and falls
+# back to IPv4-only "0.0.0.0" when IPv6 is unavailable (e.g. Docker's default
+# bridge network). "auto" is kept as a legacy alias for the same behaviour.
+# A concrete address binds only that address (e.g. "::1" for IPv6 loopback).
+# When exposing it to the internet, put a reverse proxy (Caddy/Nginx) in front.
 # CLI -H / env ASMODAY_HOST take precedence.
 host = "127.0.0.1"
 # Listen port. CLI -p / env ASMODAY_PORT take precedence.
@@ -434,8 +435,9 @@ pub struct ServerConfig {
     /// 监听地址（IPv4/IPv6 字面量，或 `auto`）。默认 "127.0.0.1"（只监听回环，v4.9.42）：
     /// 首启不该把一个没设密码的服务暴露到局域网；要局域网访问显式改 "0.0.0.0" / "::"。
     ///
-    /// `auto`（v4.9.53）：先试 `::` 双栈，环境不支持再降到 `0.0.0.0`，最后 `127.0.0.1`。
-    /// 容器必须用它——Docker 默认 bridge 没有 IPv6 地址，`host = "::"` 会直接起不来。
+    /// 通配写法 `0.0.0.0` / `::` / `auto` 语义相同：先试 `::` 双栈（`IPV6_V6ONLY=0`，
+    /// 一次覆盖 IPv4 与 IPv6），环境给不了 IPv6（Docker 默认 bridge 等）再退 `0.0.0.0`；
+    /// 只有「协议族不可用」才降级。`auto` 为历史写法，保留兼容。
     pub host: String,
     pub port: u16,
     pub ssl: SslConfig,
@@ -1129,7 +1131,7 @@ impl Config {
         let host = self.server.host.trim();
         if !host.eq_ignore_ascii_case("auto") && host.parse::<std::net::IpAddr>().is_err() {
             return Err(format!(
-                "server.host 必须是合法 IP 地址（如 0.0.0.0 / 127.0.0.1 / ::）或 auto，当前为 {:?}",
+                "server.host 必须是合法 IP 地址（如 127.0.0.1 / 0.0.0.0 / ::）或 auto，当前为 {:?}",
                 self.server.host
             ));
         }
@@ -1311,13 +1313,15 @@ impl Config {
                 code: "PROXY_TRUST_SKIP_2FA",
             });
         }
-        // 全接口监听（0.0.0.0 / ::，解析失败已被上面的 validate 拦截）
-        let host_unspecified = self
-            .server
-            .host
-            .parse::<std::net::IpAddr>()
-            .map(|ip| ip.is_unspecified())
-            .unwrap_or(false);
+        // 全接口监听（0.0.0.0 / :: / auto 三者同义，解析失败已被上面的 validate 拦截）。
+        // 不能只 parse IP：`auto` 不是 IP，但运行时与通配地址走同一条绑定路径，
+        // 漏判会让设置页 / --check-config 看不到这条 WARN。
+        let host = self.server.host.trim();
+        let host_unspecified = host.eq_ignore_ascii_case("auto")
+            || host
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.is_unspecified())
+                .unwrap_or(false);
         if host_unspecified && !self.server.ssl.enabled {
             issues.push(SafetyIssue {
                 level: "warn",
@@ -1382,7 +1386,7 @@ impl Config {
                     "server.ssl.enabled=false but base_url looks like an https URL"
                 }
                 "HOST_ALL_INTERFACES_NO_SSL" => {
-                    "listening on all interfaces (0.0.0.0/::) without SSL. If you plan to expose this to the internet, please use a reverse proxy like Caddy/Nginx with HTTPS."
+                    "listening on all interfaces (0.0.0.0/::/auto) without SSL. If you plan to expose this to the internet, please use a reverse proxy like Caddy/Nginx with HTTPS."
                 }
                 "RESET_PASSWORD_ENV_PRESENT" => {
                     "ASMODAY_RESET_PASSWORD is set: it takes effect on every start, remove it after resetting"
@@ -2064,6 +2068,36 @@ max_sessions = 10
                 .iter()
                 .any(|issue| issue.code == "BT_PORT_OVERLAPS_SERVER")
         );
+    }
+
+    #[test]
+    fn all_interfaces_without_ssl_is_warned_for_every_wildcard() {
+        // 0.0.0.0 / :: / auto 运行时走同一条通配绑定路径，安全自检必须一致告警
+        for host in ["0.0.0.0", "::", "auto", "AUTO"] {
+            let mut config = Config::default();
+            config.server.host = host.to_string();
+            config.server.ssl.enabled = false;
+            assert!(
+                config
+                    .safety_issues()
+                    .iter()
+                    .any(|issue| issue.code == "HOST_ALL_INTERFACES_NO_SSL"),
+                "host={host:?} 应告警"
+            );
+        }
+        // 只绑回环 / 具体网卡地址不告警
+        for host in ["127.0.0.1", "::1", "192.168.1.20"] {
+            let mut config = Config::default();
+            config.server.host = host.to_string();
+            config.server.ssl.enabled = false;
+            assert!(
+                !config
+                    .safety_issues()
+                    .iter()
+                    .any(|issue| issue.code == "HOST_ALL_INTERFACES_NO_SSL"),
+                "host={host:?} 不应告警"
+            );
+        }
     }
 
     #[cfg(windows)]
