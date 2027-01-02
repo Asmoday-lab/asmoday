@@ -37,6 +37,10 @@ host = "127.0.0.1"
 port = 4242
 
 [server.ssl]
+# Built-in HTTPS: when enabled the server listens with TLS using the PEM
+# certificate chain (cert_path) and PEM private key (key_path) below.
+# No ACME: obtain the certificate yourself. Relative paths resolve against
+# the program directory. Changes require a restart.
 enabled = false
 cert_path = ""
 key_path = ""
@@ -471,7 +475,8 @@ impl Default for LimitsConfig {
     }
 }
 
-/// `[server.ssl]`
+/// `[server.ssl]`：内置 HTTPS。`enabled` 时用下面两个 PEM 文件直接提供 TLS 监听；
+/// 不内置 ACME。证书路径支持相对路径（按程序目录解析）。改动需重启进程才生效。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SslConfig {
@@ -1128,6 +1133,26 @@ impl Config {
                 self.server.host
             ));
         }
+        // 内置 HTTPS：开了开关就必须给证书和私钥路径；文件是否存在、能否解析在启动
+        // （以及 --check-config）时由 core::tls::acceptor 检查并给出带路径的错误。
+        // 反代终结 HTTPS 的部署不需要打开 ssl.enabled（Cookie Secure 判定看
+        // trust_proxy_headers + X-Forwarded-Proto）。
+        if self.server.ssl.enabled {
+            if self.server.ssl.cert_path.trim().is_empty() {
+                return Err(
+                    "server.ssl.enabled=true 时必须配置 server.ssl.cert_path（PEM 证书链）；\
+                     HTTPS 由反向代理终结时请关闭 ssl.enabled 并开启 server.proxy.trust_proxy_headers"
+                        .to_string(),
+                );
+            }
+            if self.server.ssl.key_path.trim().is_empty() {
+                return Err(
+                    "server.ssl.enabled=true 时必须配置 server.ssl.key_path（PEM 私钥）；\
+                     HTTPS 由反向代理终结时请关闭 ssl.enabled 并开启 server.proxy.trust_proxy_headers"
+                        .to_string(),
+                );
+            }
+        }
 
         // 红线：不允许把认证整体关掉（配置里没有免密开关，这里再兜一层）
         if !self.auth.local_enabled && !self.auth.proxy_trust.enabled {
@@ -1641,6 +1666,13 @@ pub fn apply_side_effects(state: &crate::AppState, previous: &Config, next: &mut
         .apply_limits(next.media.limit_bytes(), next.media.max_age_secs());
     // 日志分级同样随配置热更新（设计文档 3.7：排障时改配置即生效，无需重启）
     crate::core::logging::apply(&next.log);
+    // TLS 监听器与证书在启动时确定（见 core::tls）：运行中改了只能影响 URL 方案与
+    // Cookie Secure 判定，真正切换协议要重启进程，这里明确提示。
+    if previous.server.ssl != next.server.ssl {
+        crate::log_warn!(
+            "server.ssl changed: built-in HTTPS listener/certificate changes take effect after a restart"
+        );
+    }
     if previous.system.mounts != next.system.mounts {
         on_mounts_changed(state);
     }
@@ -1753,6 +1785,18 @@ mod tests {
             "数组被拆成多行了：\n{text}"
         );
         assert_eq!(parsed(&text), config);
+    }
+
+    #[test]
+    fn ssl_enabled_requires_cert_and_key_paths() {
+        let mut config = parsed(DEFAULT_CONFIG_TOML);
+        assert!(config.validate().is_ok());
+        config.server.ssl.enabled = true;
+        assert!(config.validate().is_err());
+        config.server.ssl.cert_path = "cert.pem".to_string();
+        assert!(config.validate().is_err());
+        config.server.ssl.key_path = "key.pem".to_string();
+        assert!(config.validate().is_ok());
     }
 
     #[test]

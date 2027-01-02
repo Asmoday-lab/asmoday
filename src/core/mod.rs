@@ -27,6 +27,7 @@ pub mod search;
 pub mod terminal;
 pub mod text_codec;
 pub mod thumbnail;
+pub mod tls;
 pub mod totp;
 pub mod tracker_sync;
 pub mod upload_settings;

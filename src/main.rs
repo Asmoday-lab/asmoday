@@ -254,6 +254,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     // `--check-config`：只校验语法与危险配置，不碰数据库、不监听端口（设计文档 5）
     if cli.check_config {
         config.validate()?;
+        // 证书/私钥填错要在部署前就发现，不要等真正启动时才报
+        if config.server.ssl.enabled {
+            core::tls::acceptor(&config.server.ssl, &core::config::runtime_dir())?;
+        }
         let issues = config.safety_issues();
         for issue in &issues {
             println!("[asmoday] {} {}", issue.level.to_uppercase(), issue.code);
@@ -474,11 +478,25 @@ async fn run(cli: Cli) -> Result<(), String> {
         roots
     };
 
+    // 内置 HTTPS：证书 / 私钥读不出来或对不上时直接启动失败（不静默退回明文，
+    // 否则用户以为在跑 HTTPS、实际是明文）。必须放在绑定端口前，失败不留半开端口。
+    let tls_acceptor = if config.server.ssl.enabled {
+        Some(core::tls::acceptor(&config.server.ssl, &runtime_dir)?)
+    } else {
+        None
+    };
+
     // HTTP listener 先绑定：BT 会话后启动，即便 BT 端口范围和 server.port 重叠
     // 也不会自占 Web 端口导致启动失败（BT 会自动顺延或降级为仅出站）。
     let port = config.server.port;
     let plan = parse_bind_plan(&listen.0)?;
     let (listener, addr) = bind_listener(plan, port).await?;
+    if tls_acceptor.is_some() {
+        crate::log_info!(
+            "TLS enabled: certificate {}",
+            config.server.ssl.cert_path.trim()
+        );
+    }
 
     // BitTorrent 会话（v4.9.27）：DHT / 入站监听都在这里起。
     // 起不来只降级成 HTTP-only，不让整个服务跟着挂 —— BT 是附加能力。
@@ -806,13 +824,27 @@ async fn run(cli: Cli) -> Result<(), String> {
     // 受限令牌不再影响终端体验，因此启动日志也不再提示权限问题。
     crate::log_info!("startup completed in {} ms", started.elapsed().as_millis());
 
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await
-    .map_err(|e| format!("server exited with error: {e}"))?;
+    let served = match tls_acceptor {
+        Some(acceptor) => {
+            let tls_listener = core::tls::TlsListener::new(listener, acceptor)
+                .map_err(|e| format!("failed to start TLS listener: {e}"))?;
+            axum::serve(
+                tls_listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await
+        }
+        None => {
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .with_graceful_shutdown(shutdown_signal())
+            .await
+        }
+    };
+    served.map_err(|e| format!("server exited with error: {e}"))?;
 
     state.terminals.shutdown();
     crate::log_info!("shutdown complete");

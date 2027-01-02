@@ -152,6 +152,8 @@ asmoday.example.com {
 
 走 HTTPS 反代时，建议把 `[server].host` 改成 `127.0.0.1`，并按需打开 `[server.proxy].trust_proxy_headers` 与 `trusted_ips`。挂到子路径（如 `https://example.com/asmoday`）时设置 `base_url`。项目不内置 ACME，证书请自行签发或交给 Caddy / Nginx。
 
+不用反代也可以直接开内置 HTTPS：`[server.ssl]` 设 `enabled = true`，`cert_path` / `key_path` 填 PEM 证书链与私钥路径（相对路径按程序目录解析），重启后生效。内置 HTTPS 同样不含 ACME，证书仍需自行签发与续期；证书读不到或与私钥对不上时服务会直接拒绝启动，不会静默退回明文。
+
 ## 配置
 
 配置文件为 TOML，默认读取顺序：`-c` 参数 → `ASMODAY_CONFIG_PATH` → 二进制所在目录的 `config.toml`；数据目录为 `-d` → `ASMODAY_DATA_DIR` → 二进制所在目录的 `data/`。设置页提供可视化表单与源码模式，保存时会保留注释与原有顺序。

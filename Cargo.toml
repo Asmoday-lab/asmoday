@@ -72,6 +72,14 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # 基础依赖只放双方共有的 stream，TLS 特性放 target 节，避免特性并集把两边都拉进来。
 reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 tokio-tungstenite = "0.29"
+# 内置 HTTPS（`[server.ssl]`）：服务端 TLS 复用依赖树里已有的 rustls + ring
+# （reqwest / librqbit 已引入同一后端），不新增第二套加密实现。
+# 必须关掉 rustls 默认特性：默认的 aws-lc-rs 要 cmake / NASM 做 C 构建，
+# musl 与 Android 交叉编译会直接炸（与上面 librqbit 钉 8.1.1 的原因相同）。
+# 证书 / 私钥的 PEM 解析用 rustls-pki-types 自带的 PemObject，不再引 rustls-pemfile。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+rustls-pki-types = "1"
 # config.toml 热重载（设计文档 3.5：保存后无需重启进程）
 notify = "8"
 # 字幕编码探测：.srt 极大概率是 GBK，UTF-8 失败时用它兜底（设计文档 3.4.7 第 3 条）

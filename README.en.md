@@ -147,6 +147,8 @@ asmoday.example.com {
 
 When running behind HTTPS, set `[server].host` to `127.0.0.1` and enable `[server.proxy].trust_proxy_headers` with a `trusted_ips` list as needed. For a sub-path deployment (e.g. `https://example.com/asmoday`) set `base_url`. Asmoday does not implement ACME — use your own certificate or let Caddy / Nginx handle it.
 
+Built-in HTTPS is also available without a reverse proxy: set `[server.ssl]` `enabled = true` and point `cert_path` / `key_path` at a PEM certificate chain and private key (relative paths resolve against the program directory); restart to apply. There is no ACME here either — obtain and renew the certificate yourself. If the certificate cannot be read or does not match the key, startup fails instead of silently falling back to plain HTTP.
+
 ## Configuration
 
 Configuration is TOML. Resolution order: `-c` flag → `ASMODAY_CONFIG_PATH` → `config.toml` next to the executable; the data directory is `-d` flag → `ASMODAY_DATA_DIR` → `data/` next to the executable. The settings page offers a form view and a raw source view; saving keeps comments and existing ordering.
