@@ -1,203 +1,125 @@
+# 构建/依赖决策（版本钉选、交叉编译、profile 基准）详见 docs/设计文档.md 9.1 / 9.3 / 13；
+# .cargo/config.toml 只放 Android 链接器，rust-toolchain.toml 固定 stable + fmt/clippy。
 [package]
 name = "asmoday"
 version = "2027.1.1-beta.1"
 edition = "2024"
-# 声明跟着实际工具链走（1.100）：这是二进制项目、没有下游要兼容，声明得比实际低
-# 只会掩盖版本漂移。真正用到的标准库下限仍是 1.89 的 `File::try_lock`（单实例锁靠它）。
-# 再低就得引第三方 crate 或退回 SQLite 排他锁的老路。
+# 跟着实际工具链走；标准库下限是 1.89 的 File::try_lock（单实例锁）
 rust-version = "1.100"
-# MIT + NO CLAUDE License (MITNC-1.0)；自定义 SPDX 标识为 LicenseRef-MITNC-1.0。
-# Cargo 的 license 与 license-file 互斥，这里用 license-file 指向根目录 LICENSE。
+# MIT + NO CLAUDE License (MITNC-1.0)，与 license-file 互斥所以用文件字段
 license-file = "LICENSE"
 
 [dependencies]
+# Web 框架与 HTTP 中间件
 axum = { version = "0.8", features = ["ws"] }
-clap = { version = "4", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "fs", "sync", "time", "io-util", "signal"] }
-futures-util = "0.3"
 tokio-util = { version = "0.7", features = ["io"] }
+futures-util = "0.3"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "catch-panic"] }
+http-body = "1"
+http-body-util = "0.1"
+bytes = "1"
+httpdate = "1"
+clap = { version = "4", features = ["derive"] }
+
+# 序列化与配置：格式固定 TOML（禁止 YAML）；toml_edit 用于保留用户注释的原地改写
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# 配置格式固定 TOML（红线：禁止 YAML）
 toml = "0.8"
-# 保留用户注释的原地改写：可视化表单保存时只改“值”，不重写整篇文档
-# （toml 0.8 的 to_string_pretty 会丢掉全部注释 —— 红线 10 不允许）
 toml_edit = "0.22"
-# 双栈监听：host = "::" 时显式关掉 IPV6_V6ONLY，Windows 默认只收 v6
-# （tokio 自身已在依赖树里带 socket2，这里只是声明出来直接用）
-socket2 = "0.6"
-# 按扩展名推断 Content-Type（本地查表，不联网）
-mime_guess = "2"
-# 单二进制：把前端产物内嵌进可执行文件
-rust-embed = "8"
-# ThumbHash：主色调模糊占位图（设计文档 3.4，纯本地计算）
-thumbhash = "0.1"
-# 本地 SQLite（bundled，无需系统依赖）
-rusqlite = { version = "0.32", features = ["bundled"] }
-# schema 版本管理（`PRAGMA user_version`）。
-# 原来是「CREATE TABLE IF NOT EXISTS + 一串忽略错误的 ALTER + 靠 table_has_column 猜」，
-# 没有版本号：每次启动都重跑全部 DDL，加错一列也不会报错，升级顺序全靠代码顺序。
-# 换成显式版本表之后，每步只跑一次，出问题能定位到具体版本。
-# 1.3 是最后一个仍兼容 rusqlite 0.32 的版本（2.x 起要求 0.34+，而 0.34+ 会与
-# 现有 bundled SQLite 的 `links = "sqlite3"` 打架）。API 上没有差别。
-rusqlite_migration = "1.3"
-# 密码哈希
+notify = "8"
+
+# 认证、TOTP 与二维码（仅 SVG，不带 image 特性）
 argon2 = "0.5"
 password-hash = { version = "0.5", features = ["getrandom"] }
-# TOTP / Base32
 hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 data-encoding = "2"
 rand = "0.9"
-# otpauth:// 二维码：服务端直接出 SVG，前端 v-html 塞进页面即可。
-# 不引前端 QR 库（省一次 npm 依赖 + ~20KB 包体），也不让「扫码」依赖第三方服务。
-# 关掉默认的 image 特性只要 svg，避免为了张二维码把整套图像编解码拖进二进制。
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
-# 跨平台真实伪终端（ConPTY / openpty）。
-# 必须 >= 0.9：0.8 经 serial → serial-unix → termios 0.2，后者只认 linux/macos/bsd，
-# Android 目标编不过；0.9 改用 serial2（显式支持 linux/android）。
-portable-pty = "0.9"
-# 跨平台主目录解析（设计文档 6.3：path 为空时必须落 dirs::home_dir()，
-# 不要自己读 USERPROFILE/HOME —— macOS/Linux 的规则并不一致）
+
+# 文件系统、编码与平台工具
+socket2 = "0.6"
 dirs = "6"
-# 缩略图解码/缩放（只处理静态图片；视频封面走外部可选 FFmpeg 截帧，不链接 libav*）
+mime_guess = "2"
+encoding_rs = "0.8"
+heifer = { version = "0.3.26", features = ["image"] }
+
+# 图片 / 音频元数据 / 缩略图
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff", "ico"] }
-# 聚合服务反代。TLS 按目标平台分流（见文件末尾的两个 [target] 节）：
-# - 非 Linux / Android：native-tls → Windows 落 SChannel、macOS 落系统
-#   Security framework（保持「TLS 走系统实现」的设计）；
-# - Linux 与 Android（含 musl / NDK 交叉编译，见 9.3）：rustls —— native-tls 在
-#   Linux/Android 落到 openssl-sys，前者 musl 没 OpenSSL 可链、后者要额外编
-#   Android OpenSSL，交叉编译直接失败。
-# 基础依赖只放双方共有的 stream，TLS 特性放 target 节，避免特性并集把两边都拉进来。
+thumbhash = "0.1"
+fast_image_resize = "6.1.0"
+lofty = "0.25.5"
+
+# 服务端解压（只做 zip / tar.gz，不带 bzip2 / zstd / C 依赖）
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+crc32fast = "1"
+
+# 网络、代理与协议栈；TLS 按平台分流见下方 [target] 节
 reqwest = { version = "0.12", default-features = false, features = ["stream"] }
 tokio-tungstenite = "0.29"
-# 内置 HTTPS（`[server.ssl]`）：服务端 TLS 复用依赖树里已有的 rustls + ring
-# （reqwest / librqbit 已引入同一后端），不新增第二套加密实现。
-# 必须关掉 rustls 默认特性：默认的 aws-lc-rs 要 cmake / NASM 做 C 构建，
-# musl 与 Android 交叉编译会直接炸（与上面 librqbit 钉 8.1.1 的原因相同）。
-# 证书 / 私钥的 PEM 解析用 rustls-pki-types 自带的 PemObject，不再引 rustls-pemfile。
+# 内置 HTTPS + Linux/Android 反代复用同一套 rustls+ring；关掉默认 aws-lc-rs（要 cmake/NASM）
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 rustls-pki-types = "1"
-# config.toml 热重载（设计文档 3.5：保存后无需重启进程）
-notify = "8"
-# 字幕编码探测：.srt 极大概率是 GBK，UTF-8 失败时用它兜底（设计文档 3.4.7 第 3 条）
-encoding_rs = "0.8"
-# WebDAV PROPFIND 的 RFC1123 时间格式（axum 内部同款，不新增传递依赖）
-httpdate = "1"
-# 把中间件包在 Router 外面需要用到 tower::Layer（axum 内部本来就用它，这里只是显式声明）
-tower = "0.5"
-# 传输层压缩（br 优先、gzip 兜底）。tower-http 本来就在 axum 的依赖树里，
-# 这里只多开两个压缩特性，不引入第二份 tower-http。
-# 自写 Content-Encoding 要自己处理分块、Vary、ETag 弱化、Content-Length 移除，
-# 漏一个就是线上事故，交给社区实现更划算。
-tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "catch-panic"] }
-# tower-http 的 Predicate::should_compress 签名里带 http_body::Body，
-# 实现自定义判定必须能写出这个 trait 路径（本来就在依赖树里）。
-# 注意 crate 名带连字符、lib 名是 http_body
-http-body = "1"
-http-body-util = "0.1"
-# 音频标签（ID3v2 / FLAC / Ogg / MP4 / WAV / AIFF / APE / WavPack）。
-# 自己写 ID3v2 只能覆盖 MP3，FLAC 与 M4A 直接没标签（音乐库整页空白）。
-lofty = "0.25.5"
-# WebDAV 协议栈（RFC 4918 全套：PROPFIND / PROPPATCH / LOCK / COPY / MOVE /
-# 多段 Range / ETag 条件请求），从 webdav-handler 分叉而来。
-#
-# 自研那版客户端实测加不上：`/dav`、`/dav/` 这种虚拟根直接 404，PROPFIND 又缺
-# `getetag` / `creationdate` / `supportedlock`，目录 href 没有尾斜杠——这几样恰好
-# 是客户端判断「能不能用」的判据。协议边角交给成熟实现，我们只留认证与安全边界。
 dav-server = { version = "0.11", default-features = false, features = ["localfs"] }
-# dav-server 的 `DavFile::write_buf` 签名里要写 `Box<dyn bytes::Buf>`（本来就在依赖树里）
-bytes = "1"
-crc32fast = "1"
-# 服务端解压（zip / tar / tar.gz）：只做解压，不引 bzip2 / xz / zstd / 7z / rar。
-# zip 默认特性会带 bzip2 / zstd / aes（C 依赖与体积），这里只留纯 Rust deflate；
-# flate2 本来就在依赖树里（tower-http gzip），显式声明只用于解 tar.gz。
-zip = { version = "0.6", default-features = false, features = ["deflate"] }
-# tar 默认开 xattr 特性，解压用不到，关掉少一个依赖。
-tar = { version = "0.4", default-features = false }
-flate2 = "1"
-heifer = { version = "0.3.26", features = ["image"] }
-fast_image_resize = "6.1.0"
-# BitTorrent 引擎（BEP 3 / 9 / 10 / 11 / 19 / 52，DHT + PEX + LSD + uTP）。
-#
-# 为什么是 librqbit 而不是自研：BT 不是「HTTP + Range」那种线性协议，要 bencode、
-# metainfo 校验、tracker（HTTP/UDP）、DHT、peer wire、分块调度、SHA-1 校验、
-# 做种与上传。自研能跑通演示，但互操作性（私有 tracker、magnet、IPv6、uTP）
-# 会长期补不完 —— 这正是 aria2 的护城河。
-#
-# **刻意钉 8.1.1**：9.x 改用 reqwest 0.13，其 `rustls` 特性强制 aws-lc-rs，
-# 会给二进制再拉一份 TLS 栈和一个必须 cmake/perl 的 C 构建（musl 交叉编译直接废）。
-# 8.1.1 仍是 reqwest 0.12，与项目共用同一份 TLS 与连接池。
-# `rust-tls`：Linux 侧不能落 OpenSSL（musl 无 openssl），统一 rustls + ring。
-# 纯 Rust 库、编进同一个可执行文件，不启动任何外部进程 —— 保持单文件分发。
+# 钉 8.1.1：9.x 的 reqwest 0.13 强制 aws-lc-rs，musl / Android 交叉编译会失败
 librqbit = { version = "8.1.1", default-features = false, features = ["rust-tls"] }
 
-# 测试专用：把生成的二维码矩阵再解回来，证明「扫出来的就是那条 otpauth 链接」。
-# 只解码不编码（编码仍用上面的 qrcode），且仅在测试构建里链接，不进发布产物。
+# 存储与前端内嵌；rusqlite_migration 1.3 是兼容 rusqlite 0.32 的最后一个版本
+rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite_migration = "1.3"
+rust-embed = "8"
+
+# 跨平台真实 PTY（>= 0.9 才支持 Android 的 serial2）
+portable-pty = "0.9"
+
 [dev-dependencies]
+# 测试里反解二维码矩阵，验证 otpauth 链接；不进发布产物
 rqrr = "0.9"
 
-# TLS 平台分流（注释见上方 reqwest）。必须放在 [dependencies] 全部键之后。
+# 按目标平台分流（Cargo 支持任意顺序，集中放在依赖之后便于对照）
 [target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+# Windows SChannel / macOS Security framework
 reqwest = { version = "0.12", default-features = false, features = ["stream", "native-tls"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+# musl 无 OpenSSL、Android 不额外编 OpenSSL
 reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
 
-# 发布体积裁剪（见设计文档 9.1）
-# Windows 下某些 MSVC 环境会在 C 依赖（SQLite / ring 等）上触发
-# cl.exe D8050「无法把命令行放入调试记录」，关闭 dev 调试信息即可绕开。
-[profile.dev]
-# 默认 opt-level = 0 让**依赖**也全在未优化状态下跑：image 的 PNG/JPEG 解码循环、
-# bundled SQLite（cc 按同一 opt-level 编译）、sha2 —— 缩略图链路实测比 release 慢 12 倍
-# （2026-11-05 基准：20 张缓存缩略图 250ms vs 20ms）。前端图片瀑布因此像卡住。
-#
-# 提一档：自己的代码 1（编译速度基本不变、断点与变量仍可看），依赖 3（热点全在依赖里）。
-# debug-assertions / overflow-checks 保持默认开 —— 调试构建的价值就在这，别关。
-opt-level = 1
-debug = 0
-
-[profile.dev.package."*"]
-opt-level = 3
-
-# 控制台日志着色（设计文档 3.7）：经典 conhost 需要显式打开 ANSI VT 处理。
-# Win32_Storage_FileSystem 只给 core/fs_kind 判盘符类型用（远程 / 本地），
-# 媒体库据此决定要不要跟随软链接，不碰除此之外的 Win32 面。
 [target.'cfg(windows)'.dependencies]
+# 控制台 ANSI VT 着色 + 判盘符类型（远程 / 本地）
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_System_Console",
     "Win32_Storage_FileSystem",
 ] }
 
-# Unix 的 statvfs 用于文件管理底栏的容量统计；macOS 的文件系统类型也走 libc。
 [target.'cfg(unix)'.dependencies]
+# statvfs 容量统计 / macOS 文件系统类型
 libc = "0.2"
 
-# 全局分配器（见 src/main.rs 的 #[global_allocator]）。
-#
-# 这个进程的活儿是「小块高频分配」：JSON、路径字符串、缩略图解码缓冲、PTY 分片。
-# 系统分配器（Windows 的 LFH、glibc 的 ptmalloc）在跨线程 free 和碎片上都要付代价；
-# mimalloc 针对这种场景做的分段 + 线程本地缓存，实测能把缩略图批量生成的尾延迟压下来。
-#
-# **musl 与 Android 目标刻意排除**：musl 默认静态链接，mimalloc 依赖 pthread TLS，
-# 交叉编译到 aarch64-unknown-linux-musl 时 TLS 模型对不上，会在运行时崩；
-# Android（NDK）走 Bionic 自带分配器，增量产物不为 C 分配器多一条 NDK 构建链。
-# 静态链接/移动端场景本来就少一次堆竞争，用系统分配器没有明显损失。
 [target.'cfg(all(not(target_env = "musl"), not(target_os = "android")))'.dependencies]
+# 小块高频分配优化；musl 静态链接下 pthread TLS 模型对不上、Android 走 Bionic
 mimalloc = { version = "0.1", default-features = false }
 
-# SHA-1 实现替换（见 vendor/librqbit-sha1-wrapper）。
-# 上游把 SHA-1 绑在 openssl / aws-lc-rs 上，两者都要 C 工具链；这里换成
-# 纯 Rust 实现，API 与 feature 名保持不变，只影响 librqbit 内部的校验路径。
+# 纯 Rust SHA-1 替换 librqbit 上游的 openssl / aws-lc-rs 绑定
 [patch.crates-io]
 librqbit-sha1-wrapper = { path = "vendor/librqbit-sha1-wrapper" }
 
-# panic = "unwind"（2026-11-04 审查）：abort 会让任意一个 handler 的 panic
-# 变成整进程 SIGABRT——所有连接断开、不优雅关闭、日志不 flush。
-# unwind + 最外层 CatchPanicLayer 把爆炸半径收到单连接 500。
+# 开发构建：依赖提到 3（缩略图链路实测快 12 倍），debug = 0 绕开 MSVC D8050
+[profile.dev]
+opt-level = 1
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# 体积裁剪；panic = unwind 让 handler panic 只影响单连接（配合 CatchPanicLayer）
 [profile.release]
 opt-level = "z"
 lto = true

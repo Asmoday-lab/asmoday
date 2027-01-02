@@ -16,7 +16,7 @@
 # 本机文档与凭据（含 github_token.txt 等）：绝不入库。
 /docs/
 
-# 前端产物（由 vite build 输出，供 rust-embed 打包）
+# 前端产物（由 vite build 输出到 web/dist，供 rust-embed 打包；web/.gitignore 已忽略）
 /dist
 
 # 运行期截图自检产物

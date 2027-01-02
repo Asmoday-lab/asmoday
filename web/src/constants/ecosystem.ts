@@ -10,7 +10,7 @@
  * 改荐 AriaNg 前端；新增「WebDAV 客户端」分类（令牌体系的直接消费入口）。
  */
 
-import type { IconName } from '../components/icons'
+import type { IconName } from '../components/common/icons'
 
 export interface EcosystemItem {
   /** 唯一 id，同时作为 i18n key：`ecosystem.items.<id>` */

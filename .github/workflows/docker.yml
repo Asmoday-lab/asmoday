@@ -4,14 +4,14 @@ name: docker
 # 路径触发（PR）只做「能不能构建」的校验，不推送。
 #
 # tag 发版优先复用同一提交在 main 推送时 CI 已构建好的 musl 产物（定位成功 CI run
-# 后 `gh run download` 直接拿二进制，走 Dockerfile.prebuilt 打包），不再二次编前端
+# 后 `gh run download` 直接拿二进制，走 Dockerfile 的 prebuilt 目标打包），不再二次编前端
 # 和 Rust；找不到可用 CI 产物时回退到本工作流完整构建。PR / workflow_dispatch
 # 仍走完整构建（workflow_dispatch 若在 tag 上也会尝试复用）。
 #
 # 为什么不用 buildx 的 QEMU 多平台构建：Rust 在模拟层里编 20 分钟起步，且
 # ring / rusqlite(bundled) 的 C 编译在 QEMU 下偶发编译错误。这里改成在
 # x86 / arm64 两个原生 runner 上各自 `cargo zigbuild`，再用几秒的
-# Dockerfile.prebuilt 打包，最后用 `docker buildx imagetools create` 合并
+# Dockerfile 的 prebuilt 目标打包，最后用 `docker buildx imagetools create` 合并
 # 多架构 index（`docker manifest create` 不接受 manifest list 当成员）。
 
 on:
@@ -23,7 +23,6 @@ on:
     # 源码 PR 没必要为此付账（tag 时那条必跑，真编译不过也跑不掉）
     paths:
       - Dockerfile
-      - docker/**
       - docker-compose.yml
       - .dockerignore
       - .github/workflows/docker.yml
@@ -183,7 +182,8 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/Dockerfile.prebuilt
+          file: Dockerfile
+          target: prebuilt
           platforms: linux/${{ matrix.arch }}
           build-args: |
             BINARY=asmoday

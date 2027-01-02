@@ -54,32 +54,7 @@ pub async fn update_config(
         return error(StatusCode::INTERNAL_SERVER_ERROR, message);
     }
 
-    // 落盘成功后再切换内存态，避免保存失败却已生效。
-    // v4.9.6：副作用（缩略图策略 / 日志分级 / 挂载点变更）必须在这里也走一遍 ——
-    // 以前只有文件热重载做了这件事，从设置页改挂载点等于什么都没发生。
-    let previous = state.config.read().await.clone();
-    let mut incoming = incoming;
-    crate::core::config::apply_side_effects(&state, &previous, &mut incoming);
-    {
-        let mut guard = state.config.write().await;
-        *guard = incoming.clone();
-    }
-    if let Err(message) = crate::core::config::apply_bt_runtime(&state, &previous, &incoming).await
-    {
-        return error(
-            StatusCode::BAD_REQUEST,
-            format!("配置已保存，但 BT 会话热更新失败：{message}"),
-        );
-    }
-
-    (
-        StatusCode::OK,
-        Json(json!({
-            "status": "ok",
-            "config_path": state.config_path.display().to_string(),
-        })),
-    )
-        .into_response()
+    activate_config(&state, incoming).await
 }
 
 /// GET /api/settings/upload：上传运行时设置（分块大小 / 失败重试次数）。
@@ -187,14 +162,22 @@ pub async fn update_config_raw(
         }
     }
 
+    activate_config(&state, parsed).await
+}
+
+/// 落盘成功后再切换内存态并应用副作用/BT 运行时（表单与源码两条保存路径共用）。
+///
+/// v4.9.6：副作用（缩略图策略 / 日志分级 / 挂载点变更）必须在这里也走一遍 ——
+/// 以前只有文件热重载做了这件事，从设置页改挂载点等于什么都没发生。
+async fn activate_config(state: &AppState, incoming: Config) -> Response {
     let previous = state.config.read().await.clone();
-    let mut parsed = parsed;
-    crate::core::config::apply_side_effects(&state, &previous, &mut parsed);
+    let mut incoming = incoming;
+    crate::core::config::apply_side_effects(state, &previous, &mut incoming);
     {
         let mut guard = state.config.write().await;
-        *guard = parsed.clone();
+        *guard = incoming.clone();
     }
-    if let Err(message) = crate::core::config::apply_bt_runtime(&state, &previous, &parsed).await {
+    if let Err(message) = crate::core::config::apply_bt_runtime(state, &previous, &incoming).await {
         return error(
             StatusCode::BAD_REQUEST,
             format!("配置已保存，但 BT 会话热更新失败：{message}"),
@@ -203,7 +186,10 @@ pub async fn update_config_raw(
 
     (
         StatusCode::OK,
-        Json(json!({ "status": "ok", "config_path": state.config_path.display().to_string() })),
+        Json(json!({
+            "status": "ok",
+            "config_path": state.config_path.display().to_string(),
+        })),
     )
         .into_response()
 }

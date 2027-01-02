@@ -56,8 +56,8 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
-          # 你的 Vite 输出在项目根目录的 dist
-          path: dist
+          # Vite 输出在 web/dist（vite.config.ts 的 outDir）
+          path: web/dist
           # 前端一定有产物；空的说明 build 静默失败了，早点炸掉好过发个白屏包
           if-no-files-found: error
           retention-days: 3
@@ -98,8 +98,8 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: frontend-dist
-          # 下载到项目根目录的 dist，供 rust-embed 吸收
-          path: dist
+          # 下载到 web/dist，供 rust-embed 吸收
+          path: web/dist
 
       - uses: dtolnay/rust-toolchain@stable
         with:

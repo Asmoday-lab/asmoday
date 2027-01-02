@@ -12,12 +12,12 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import AppIcon from '../components/AppIcon.vue'
-import EditorMenu from '../components/EditorMenu.vue'
-import IconPicker from '../components/IconPicker.vue'
-import PasswordInput from '../components/PasswordInput.vue'
-import ServiceTargetInput from '../components/ServiceTargetInput.vue'
-import type { IconName } from '../components/icons'
+import AppIcon from '../components/common/AppIcon.vue'
+import EditorMenu from '../components/editor/EditorMenu.vue'
+import IconPicker from '../components/common/IconPicker.vue'
+import PasswordInput from '../components/common/PasswordInput.vue'
+import ServiceTargetInput from '../components/common/ServiceTargetInput.vue'
+import type { IconName } from '../components/common/icons'
 import { authApi } from '../api/auth'
 
 import { cacheApi, type CacheStats } from '../api/media'
@@ -30,6 +30,13 @@ import {
 } from '../api/system'
 import { ApiError, readApiError } from '../lib/errors'
 import { filesApi, type MountPoint } from '../api/files'
+import {
+  foldHeaders,
+  isHttpTarget,
+  proxyPath,
+  type HeaderRow,
+  type Service,
+} from './settings/helpers'
 import { settingsApi, type UploadSettings } from '../api/settings'
 import { APP_BASE } from '../lib/base'
 import { formatSize } from '../lib/format'
@@ -37,7 +44,7 @@ import { useTheme, type ThemeMode } from '../composables/useTheme'
 import { useToast } from '../composables/useToast'
 import { applyLocale, detectLocale, SUPPORTED_LOCALES, type Locale } from '../lib/i18n'
 
-const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'))
+const CodeEditor = defineAsyncComponent(() => import('../components/editor/CodeEditor.vue'))
 
 const { t, locale } = useI18n()
 const { mode: themeMode, setTheme, isDark } = useTheme()
@@ -48,24 +55,6 @@ interface Mount {
   path: string
   /** 只读挂载点：后端拒绝一切写入（设计文档 3.2.6） */
   readonly?: boolean
-}
-
-interface Service {
-  id: string
-  name: string
-  icon?: string
-  type: string
-  target_url: string
-  strip_prefix: boolean
-  rewrite_html: boolean
-  insecure_skip_verify: boolean
-  inject_headers: Record<string, string>
-}
-
-interface HeaderRow {
-  uid: number
-  name: string
-  value: string
 }
 
 /**
@@ -92,16 +81,6 @@ function rowsFromHeaders(headers: Record<string, string> | undefined): HeaderRow
     name,
     value,
   }))
-}
-
-/** 折叠回后端的 BTreeMap：空头名丢弃，重名后写的覆盖先写的 */
-function foldHeaders(rows: HeaderRow[]): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const row of rows) {
-    const name = row.name.trim()
-    if (name) out[name] = row.value
-  }
-  return out
 }
 
 interface MediaSettings {
@@ -632,17 +611,6 @@ function onRawChange(value: string) {
   rawDirty.value = true
 }
 
-/** 与后端一致只接受 http/https；这里再校验一次 host，避免保存 `http://` 这种空壳地址 */
-function isHttpTarget(value: string): boolean {
-  if (!/^https?:\/\//.test(value)) return false
-  try {
-    const url = new URL(value)
-    return url.hostname.length > 0
-  } catch {
-    return false
-  }
-}
-
 /** 与后端 `config.rs::validate()` 同口径：ASCII 字母数字、`-`、`_`，大小写敏感去重 */
 const SERVICE_ID_PATTERN = /^[A-Za-z0-9_-]+$/
 const serviceIssues = computed(() => {
@@ -795,11 +763,6 @@ function removeHeaderRow(serviceIndex: number, uid: number) {
   const row = serviceRows.value[serviceIndex]
   if (!row) return
   row.headers = row.headers.filter((item) => item.uid !== uid)
-}
-
-/** 反代地址常驻可见：id 是 URL 的一段，不该藏在输入框里只露半截 */
-function proxyPath(service: Service): string {
-  return `${APP_BASE}/proxy/${service.id.trim() || '<id>'}/`
 }
 
 async function copyProxyUrl(service: Service) {

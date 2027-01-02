@@ -5,7 +5,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import AppIcon from '../components/AppIcon.vue'
+import AppIcon from '../components/common/AppIcon.vue'
 import { sharesApi, type ShareInfo } from '../api/shares'
 import { useToast } from '../composables/useToast'
 

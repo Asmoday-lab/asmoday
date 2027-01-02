@@ -13,6 +13,7 @@ pub mod files_mutate;
 pub mod media;
 pub mod prefix;
 pub mod proxy;
+pub mod routes;
 pub mod security;
 pub mod shares;
 pub mod static_files;

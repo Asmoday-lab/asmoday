@@ -4,7 +4,7 @@
  * 纯前端常量 + i18n 文案，断网可用；外链统一 target=_blank + rel=noopener。
  */
 import { useI18n } from 'vue-i18n'
-import AppIcon from '../components/AppIcon.vue'
+import AppIcon from '../components/common/AppIcon.vue'
 import { ECOSYSTEM } from '../constants/ecosystem'
 
 const { t } = useI18n()

@@ -6,6 +6,13 @@
 #   docker run -d --name asmoday -p 4242:4242 -p 6881:6881 -p 6881:6881/udp \
 #     -v asmoday-data:/data asmoday
 #
+# 同一份 Dockerfile 有两个可构建目标，运行层（ENV / HEALTHCHECK / 端口 / 用户）
+# 只定义一次，两条路径不会漂移：
+#   - final（默认、也是最后一个 stage）：完整源码构建，docker build 默认走它；
+#   - prebuilt：只打包外部提供的二进制（几秒出镜像），docker.yml 复用 CI 产物时走它。
+#     用法：把二进制放到构建上下文根目录（./asmoday）后
+#     docker build --target prebuilt -t asmoday .
+#
 # 首次构建要在 musl 上重编整棵依赖树（ring / rusqlite-bundled / librqbit），
 # 十几分钟是正常的；后面靠 BuildKit 的 cargo 缓存层复用。
 #
@@ -20,7 +27,7 @@ RUN corepack enable
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-# vite 的 outDir 是 ../dist
+# vite 的 outDir 是 dist（即镜像里的 /app/web/dist）
 RUN pnpm run build
 
 # ---------- 后端 ----------
@@ -32,7 +39,7 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY vendor ./vendor
 COPY build.rs ./
 COPY src ./src
-COPY --from=web /app/dist ./dist
+COPY --from=web /app/web/dist ./web/dist
 # 镜像里没有 .git（进上下文只会让构建变慢），版本信息由 build-arg 注入；
 # 不给就用 build.rs 的 dev 回退
 ARG BUILD_ID=""
@@ -42,13 +49,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked \
  && cp target/release/asmoday /usr/local/bin/asmoday
 
-# ---------- 运行 ----------
-FROM alpine:3.21
+# ---------- 运行层（共享基础：final / prebuilt 都从这里继承） ----------
+FROM alpine:3.21 AS runtime
 RUN apk add --no-cache ca-certificates tzdata \
  && adduser -D -u 10001 -h /data asmoday
-COPY --from=build /usr/local/bin/asmoday /usr/local/bin/asmoday
 
-USER asmoday
 # config.toml、asmoday.db、缩略图缓存、下载文件都落在 /data
 WORKDIR /data
 VOLUME ["/data"]
@@ -68,3 +73,15 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 ENTRYPOINT ["asmoday"]
 CMD ["-d", "/data"]
+
+# ---------- prebuilt 目标（docker.yml 发布/校验用） ----------
+# 外部提供二进制：CI 产物或本机交叉编译后放到构建上下文根目录
+FROM runtime AS prebuilt
+ARG BINARY=asmoday
+COPY ${BINARY} /usr/local/bin/asmoday
+USER asmoday
+
+# ---------- 默认目标：完整源码构建 ----------
+FROM runtime AS final
+COPY --from=build /usr/local/bin/asmoday /usr/local/bin/asmoday
+USER asmoday

@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import type { IconName } from '../components/icons'
+import type { IconName } from '../components/common/icons'
 import { authApi, ensureAuth } from '../api/auth'
 import { APP_BASE } from '../lib/base'
 

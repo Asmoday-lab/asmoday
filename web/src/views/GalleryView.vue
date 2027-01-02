@@ -17,13 +17,13 @@ import {
 } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import AppIcon from '../components/AppIcon.vue'
-import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
-import FileOpsDialogs, { type FileOpDone } from '../components/FileOpsDialogs.vue'
-import PhotoTile from '../components/PhotoTile.vue'
-import MusicTrackRow from '../components/MusicTrackRow.vue'
-import VideoCard from '../components/VideoCard.vue'
-import SortMenu, { type SortKey } from '../components/SortMenu.vue'
+import AppIcon from '../components/common/AppIcon.vue'
+import ContextMenu, { type ContextMenuItem } from '../components/common/ContextMenu.vue'
+import FileOpsDialogs, { type FileOpDone } from '../components/files/FileOpsDialogs.vue'
+import PhotoTile from '../components/media/PhotoTile.vue'
+import MusicTrackRow from '../components/media/MusicTrackRow.vue'
+import VideoCard from '../components/media/VideoCard.vue'
+import SortMenu, { type SortKey } from '../components/common/SortMenu.vue'
 import {
   browseAlbums,
   browseMedia,
@@ -54,6 +54,16 @@ import { thumbHashToDataUrl } from '../lib/thumbhash'
 import { justifiedRows } from '../lib/justified'
 import { useFlip } from '../lib/flip'
 import { readCache, writeCache } from '../lib/view-cache'
+import {
+  albumRange,
+  collectBy,
+  groupByDay,
+  readSort,
+  targetRowHeight,
+  tileRatio,
+  type MediaGroup,
+  type MusicCollection,
+} from './gallery/helpers'
 
 const { t, locale } = useI18n()
 
@@ -271,45 +281,15 @@ function artistNameOf(item: MediaItem): string {
   return item.artist?.trim() || t('gallery.music.unknownArtist')
 }
 
-interface MusicCollection {
-  key: string
-  name: string
-  sub: string
-  cover: MediaItem | null
-  tracks: MediaItem[]
-}
-
-/** 按某个字段把曲目聚成「一张卡」（专辑 / 艺术家共用） */
-function collectBy(
-  field: (item: MediaItem) => string,
-  sub: (tracks: MediaItem[]) => string,
-): MusicCollection[] {
-  const map = new Map<string, MediaItem[]>()
-  for (const track of audios.value) {
-    const key = field(track)
-    const list = map.get(key)
-    if (list) list.push(track)
-    else map.set(key, [track])
-  }
-  return [...map.entries()]
-    .map(([name, tracks]) => ({
-      key: name,
-      name,
-      sub: sub(tracks),
-      cover: tracks.find((track) => track.cover) ?? null,
-      tracks,
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name, locale.value))
-}
 
 const musicAlbums = computed<MusicCollection[]>(() =>
-  collectBy(albumNameOf, (tracks) =>
+  collectBy(audios.value, locale.value, albumNameOf, (tracks) =>
     `${artistNameOf(tracks[0])} · ${t('gallery.music.trackCount', { count: tracks.length })}`,
   ),
 )
 
 const musicArtists = computed<MusicCollection[]>(() =>
-  collectBy(artistNameOf, (tracks) => {
+  collectBy(audios.value, locale.value, artistNameOf, (tracks) => {
     const albums = new Set(tracks.map((track) => albumNameOf(track)))
     return `${t('gallery.music.trackCount', { count: tracks.length })} · ${t('gallery.music.albumCount', { count: albums.size })}`
   }),
@@ -378,68 +358,32 @@ function playShuffled() {
 }
 
 /** 时间线的一组（v4.6.19：按天；也用于「按文件夹」分组，此时 year 为 null） */
-interface MediaGroup {
-  key: string
-  label: string
-  /** 分组所属年份（按时间分组才有），右侧年份刻度尺用 */
-  year: number | null
-  items: MediaItem[]
-}
-
-/** 元信息不可用时的宽高比占位：图片按 4:3、视频按 16:9，排出来不会太离谱 */
-function tileRatio(item: MediaItem): number {
-  if (item.width && item.height && item.height > 0) return item.width / item.height
-  return item.kind === 'video' ? 16 / 9 : 4 / 3
-}
-
-/**
- * 按「天」分组（v4.6.19，Immich 时间线口径）：标题形如 `2025年4月30日 周三`。
- *
- * 之前是按年月分组，一个月的几百张会连成一大片，看不出「哪天拍的」；
- * 按天后每一天都是一小段，配合下面的等高行就是 Immich 那一屏的样子。
- * 星期几走 `Intl.DateTimeFormat`，中英文都跟着语言包走，不硬编码「周一」。
- */
-function groupByDay(list: MediaItem[]): MediaGroup[] {
-  const groups = new Map<string, MediaGroup>()
-  const weekday = new Intl.DateTimeFormat(locale.value, { weekday: 'short' })
-  for (const item of list) {
-    const date = item.modified ? new Date(item.modified * 1000) : null
-    const key = date
-      ? `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
-      : 'unknown'
-    let group = groups.get(key)
-    if (!group) {
-      group = {
-        key,
-        label: date
-          ? t('common.time.dayLabel', {
-              year: date.getFullYear(),
-              month: date.getMonth() + 1,
-              day: date.getDate(),
-              weekday: weekday.format(date),
-            })
-          : t('common.time.unknown'),
-        year: date ? date.getFullYear() : null,
-        items: [],
-      }
-      groups.set(key, group)
-    }
-    group.items.push(item)
-  }
-  return [...groups.values()]
-}
 
 /**
  * 时间线分组：始终按天，按文件夹浏览交给平级的「文件夹」视图。
  * 时间线不提供排序切换，所以不会再退化成按名称/体积的扁平网格。
  */
-const timelineGroups = computed<MediaGroup[]>(() => groupByDay(photoItems.value))
+const dayLabel = (date: Date | null, weekday: string) =>
+  date
+    ? t('common.time.dayLabel', {
+        year: date.getFullYear(),
+        month: date.getMonth() + 1,
+        day: date.getDate(),
+        weekday,
+      })
+    : t('common.time.unknown')
+
+const timelineGroups = computed<MediaGroup[]>(() =>
+  groupByDay(photoItems.value, locale.value, dayLabel),
+)
 
 /**
  * 影视「全部影片」始终是按天分组的时间线；按目录浏览交给平级的「文件夹」视图。
  * 不再提供流内分组切换，否则与顶层视图语义重复（同照片时间线的收敛口径）。
  */
-const cinemaVideoGroups = computed<MediaGroup[]>(() => groupByDay(videos.value))
+const cinemaVideoGroups = computed<MediaGroup[]>(() =>
+  groupByDay(videos.value, locale.value, dayLabel),
+)
 
 // ---------------- 照片库双视图（设计文档 3.4.3） ----------------
 //
@@ -461,27 +405,6 @@ const FOLDER_SORT_KEYS: SortKey[] = ['name', 'mtime', 'size', 'count']
 /** 网格 / 时间线支持哪些维度：时间、名称、体积 */
 const GRID_SORT_KEYS: SortKey[] = ['mtime', 'name', 'size']
 
-const ALL_SORTS = new Set<string>([
-  'mtime_desc',
-  'mtime_asc',
-  'name_asc',
-  'name_desc',
-  'size_desc',
-  'size_asc',
-  'count_desc',
-  'count_asc',
-])
-
-/**
- * 读本地偏好，顺手折算 v4.6.23 的老值（`path` / `mtime`）。
- * 老值语义没变，但新的存储键带了 v2 —— 旧键继续读一次，读完就让新键接管。
- */
-function readSort(storageKey: string, legacyKey: string, fallback: SortValue): SortValue {
-  const raw = localStorage.getItem(storageKey) ?? (legacyKey ? localStorage.getItem(legacyKey) : null)
-  if (raw === 'path') return 'name_asc'
-  if (raw === 'mtime') return 'mtime_desc'
-  return raw && ALL_SORTS.has(raw) ? (raw as SortValue) : fallback
-}
 
 /** 文件夹墙排序（默认名称升序：同父目录相邻，v4.6.18 的口径） */
 const folderSort = ref<SortValue>(
@@ -714,12 +637,6 @@ const cinemaFolderFlip = useFlip(cinemaAlbumsEl)
 const albumGridFlip = useFlip(albumGridEl)
 const cinemaGridFlip = useFlip(cinemaGridEl)
 
-/** 行高：窄屏矮一点一屏能多放两行，宽屏拉高让单张更有存在感 */
-function targetRowHeight(width: number): number {
-  if (width < 640) return 132
-  if (width < 1100) return 168
-  return 196
-}
 
 /** 行内格子间距，对齐 Immich 的紧凑感 */
 const ROW_GAP = 3
@@ -1102,22 +1019,6 @@ function albumHash(album: Album): string | null {
   return thumbHashToDataUrl(album.cover_hash)
 }
 
-/**
- * 相册时间范围（v4.6.23，Immich 口径）：`2002/1 – 2012/6`，同一个月只写一次。
- * 时间戳缺失（0）就整段省略，退回只显示条目数。
- */
-function albumRange(album: Album): string {
-  const first = album.first_modified
-  const last = album.modified
-  if (!first || !last) return ''
-  const fmt = (sec: number) => {
-    const date = new Date(sec * 1000)
-    return `${date.getFullYear()}/${date.getMonth() + 1}`
-  }
-  const start = fmt(Math.min(first, last))
-  const end = fmt(Math.max(first, last))
-  return start === end ? start : `${start} – ${end}`
-}
 
 /** 相册卡第二行：时间范围 · N 项（没有时间范围就只报数量） */
 function albumMetaLabel(album: Album, countKey = 'gallery.photos.albumItems'): string {

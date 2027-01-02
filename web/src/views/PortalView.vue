@@ -7,9 +7,9 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import AppIcon from '../components/AppIcon.vue'
-import type { IconName } from '../components/icons'
-import { isIconName } from '../components/icons'
+import AppIcon from '../components/common/AppIcon.vue'
+import type { IconName } from '../components/common/icons'
+import { isIconName } from '../components/common/icons'
 import { withBase } from '../lib/base'
 
 interface Entry {

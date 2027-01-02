@@ -19,16 +19,16 @@ import {
 import { useI18n } from 'vue-i18n'
 import { useMediaQuery } from '@vueuse/core'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
-import AppIcon from '../components/AppIcon.vue'
-import type { IconName } from '../components/icons'
-import ContextMenu, { type ContextMenuItem } from '../components/ContextMenu.vue'
-import EditorMenu from '../components/EditorMenu.vue'
-import ExtractDialog from '../components/ExtractDialog.vue'
-import FileOpsDialogs, { type FileOpDone } from '../components/FileOpsDialogs.vue'
-import FilePreviewPane from '../components/FilePreviewPane.vue'
-import VirtualGrid from '../components/VirtualGrid.vue'
-import VirtualList from '../components/VirtualList.vue'
-import { LANGUAGES, detectLanguage, type LanguageKey } from '../api/languages'
+import AppIcon from '../components/common/AppIcon.vue'
+import type { IconName } from '../components/common/icons'
+import ContextMenu, { type ContextMenuItem } from '../components/common/ContextMenu.vue'
+import EditorMenu from '../components/editor/EditorMenu.vue'
+import ExtractDialog from '../components/files/ExtractDialog.vue'
+import FileOpsDialogs, { type FileOpDone } from '../components/files/FileOpsDialogs.vue'
+import FilePreviewPane from '../components/files/FilePreviewPane.vue'
+import VirtualGrid from '../components/common/VirtualGrid.vue'
+import VirtualList from '../components/common/VirtualList.vue'
+import { LANGUAGES, detectLanguage, type LanguageKey } from '../lib/languages'
 import {
   ApiError,
   filesApi,
@@ -37,7 +37,6 @@ import {
   type EolType,
   type Listing,
   type MountPoint,
-  type SearchHit,
   type TextEncoding,
 } from '../api/files'
 import { triggerDownload } from '../lib/download'
@@ -63,9 +62,26 @@ import { useDeferredLoading } from '../composables/useDeferredLoading'
 import { readCache, writeCache } from '../lib/view-cache'
 import { openLightbox, type LightboxItem } from '../stores/lightbox'
 import { openShare, shareTarget } from '../stores/share'
+import {
+  SORT_OPTIONS,
+  canExtractEntry,
+  iconFor,
+  isFolderEntry,
+  linkBroken,
+  linkToDir,
+  loadSortPref,
+  menuPlacement,
+  pathFromRoute,
+  routeFor,
+  searchParent,
+  toneFor,
+  type SortDir,
+  type SortKey,
+} from './files/helpers'
+import { useFileSearch } from './files/useFileSearch'
 
 // CodeMirror 内核与语言包都在这个异步 chunk 里，首次打开编辑器才下载
-const CodeEditor = defineAsyncComponent(() => import('../components/CodeEditor.vue'))
+const CodeEditor = defineAsyncComponent(() => import('../components/editor/CodeEditor.vue'))
 
 const { isDark } = useTheme()
 const { t } = useI18n()
@@ -166,12 +182,6 @@ function menuDownload() {
   if (entry) downloadEntry(entry)
 }
 
-/** 可解压的压缩包：与后端 archive_extract 支持的扩展名一致 */
-const EXTRACT_NAME_RE = /\.(zip|tar\.gz|tgz|tar)$/i
-
-function canExtractEntry(entry: EntryInfo): boolean {
-  return !isFolderEntry(entry) && EXTRACT_NAME_RE.test(entry.name)
-}
 
 function menuExtract() {
   const entry = menu.value?.entry
@@ -712,24 +722,6 @@ function mountForPath(path: string): MountPoint | null {
   return matched
 }
 
-/** 挂载点 + 绝对路径 → 路由目标（`/files/:mountId/<相对段>`） */
-function routeFor(mount: MountPoint, path: string) {
-  const base = mount.path.replace(/\\/g, '/').replace(/\/+$/, '')
-  const normalized = path.replace(/\\/g, '/')
-  const rest = base && normalized.toLowerCase().startsWith(base.toLowerCase())
-    ? normalized.slice(base.length)
-    : ''
-  const segments = rest.split('/').filter(Boolean)
-  return { name: 'files-mount' as const, params: { mountId: mount.id, pathMatch: segments } }
-}
-
-/** 路由参数 → 绝对路径（vue-router 已对 params 解码，这里不做二次解码） */
-function pathFromRoute(mount: MountPoint, raw: unknown): string {
-  const segments = Array.isArray(raw) ? raw.map(String) : raw ? [String(raw)] : []
-  const base = mount.path.replace(/\\/g, '/').replace(/\/+$/, '')
-  return segments.length ? `${base}/${segments.filter(Boolean).join('/')}` : mount.path
-}
-
 /**
  * 把当前目录同步进 URL（设计文档 3.2.1）。
  *
@@ -827,29 +819,6 @@ const mobileFabStyle = computed(() => ({
 // 清理废弃的网格尺寸独立键（v2026.12.x 短暂存在的三按钮方案）
 localStorage.removeItem('asmoday.files.gridSize')
 
-// ---------------- 排序（设计文档 v2.7.0 3.2.1 / 8.4.5） ----------------
-type SortKey = 'name' | 'mtime' | 'size'
-type SortDir = 'asc' | 'desc'
-const SORT_OPTIONS: { key: SortKey }[] = [{ key: 'name' }, { key: 'mtime' }, { key: 'size' }]
-
-/** 排序偏好持久化到 localStorage，刷新后保持 */
-function loadSortPref(): { key: SortKey; dir: SortDir } {
-  try {
-    const raw = JSON.parse(localStorage.getItem('asmoday.files.sort') ?? '{}') as {
-      key?: string
-      dir?: string
-    }
-    if (
-      SORT_OPTIONS.some((option) => option.key === raw.key) &&
-      (raw.dir === 'asc' || raw.dir === 'desc')
-    ) {
-      return { key: raw.key as SortKey, dir: raw.dir }
-    }
-  } catch {
-    // 损坏的本地值直接回落默认
-  }
-  return { key: 'name', dir: 'asc' }
-}
 
 const sortKey = ref<SortKey>(loadSortPref().key)
 const sortDir = ref<SortDir>(loadSortPref().dir)
@@ -868,21 +837,6 @@ const sortTriggerEl = ref<HTMLElement | null>(null)
 const newMenuStyle = ref<Record<string, string>>({})
 const sortMenuStyle = ref<Record<string, string>>({})
 
-function menuPlacement(
-  trigger: HTMLElement | null,
-  width: number,
-  items: number,
-): Record<string, string> {
-  const rect = trigger?.getBoundingClientRect()
-  if (!rect) return {}
-  const maxLeft = Math.max(8, window.innerWidth - width - 8)
-  const left = Math.min(Math.max(8, rect.right - width), maxLeft)
-  const estimated = 12 + items * 36
-  const below = rect.bottom + 4
-  const top =
-    below + estimated > window.innerHeight ? Math.max(8, rect.top - 4 - estimated) : below
-  return { left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${width}px` }
-}
 
 async function toggleNewMenu() {
   newMenuOpen.value = !newMenuOpen.value
@@ -1011,123 +965,24 @@ function runQuickAction(action: 'upload' | 'dir' | 'file') {
 }
 
 // ---------------- 搜索 ----------------
-/**
- * 搜索是「递归 + 游标续页」的（设计文档 4.6）：
- * 默认只搜当前目录（跟以前一样），打开开关就搜整棵子树；
- * 两种模式都没有结果条数上限，翻到底才停。
- */
-const SEARCH_RECURSIVE_KEY = 'asmoday.files.searchRecursive'
-const searchTerm = ref('')
-const searchResults = ref<EntryInfo[] | null>(null)
-const searching = ref(false)
-const searchingMore = ref(false)
-/** 本页累计扫描过的条目数：关键词很窄时用它说明「还在往里翻」 */
-const searchScanned = ref(0)
-const searchHasMore = ref(false)
-const recursiveSearch = ref(localStorage.getItem(SEARCH_RECURSIVE_KEY) === '1')
-let searchCursor: string | null = null
-/** 竞态令牌：连续敲键时只接受最后一次请求的结果 */
-let searchToken = 0
-let searchTimer: number | undefined
-
-function scheduleSearch() {
-  window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(runSearch, 260)
-}
-
-/** 切换「包含子目录」：持久化偏好并立刻重搜（否则开关看起来像没反应） */
-function toggleRecursiveSearch() {
-  recursiveSearch.value = !recursiveSearch.value
-  localStorage.setItem(SEARCH_RECURSIVE_KEY, recursiveSearch.value ? '1' : '0')
-  if (searchTerm.value.trim()) void runSearch()
-}
-
-function toSearchEntry(hit: SearchHit): EntryInfo {
-  return {
-    name: hit.name,
-    path: hit.path,
-    rel: hit.rel,
-    is_dir: hit.is_dir,
-    size: hit.size,
-    modified: null,
-    kind: hit.kind,
-    ext: hit.ext,
-    editable: hit.editable,
-  }
-}
-
-async function runSearch() {
-  const keyword = searchTerm.value.trim()
-  if (!keyword) {
-    searchResults.value = null
-    searchCursor = null
-    searchHasMore.value = false
-    searchScanned.value = 0
-    return
-  }
-  const token = ++searchToken
-  searching.value = true
-  searchCursor = null
-  searchHasMore.value = false
-  try {
-    const page = await filesApi.search(keyword, currentPath.value, {
-      recursive: recursiveSearch.value,
-    })
-    if (token !== searchToken) return
-    searchResults.value = page.items.map(toSearchEntry)
-    searchScanned.value = page.scanned
-    searchCursor = page.next_cursor
-    searchHasMore.value = page.has_more
-  } catch (err) {
-    if (token !== searchToken) return
-    showToast(err instanceof Error ? err.message : t('files.list.searchFailed'))
-  } finally {
-    if (token === searchToken) searching.value = false
-  }
-}
-
-/** 搜索结果触底续页：带上一页游标，按路径去重后再追加 */
-async function loadMoreSearch() {
-  const keyword = searchTerm.value.trim()
-  if (!keyword || !searchHasMore.value || searchingMore.value || !searchCursor) return
-  const token = searchToken
-  searchingMore.value = true
-  try {
-    const page = await filesApi.search(keyword, currentPath.value, {
-      recursive: recursiveSearch.value,
-      cursor: searchCursor,
-    })
-    if (token !== searchToken) return
-    searchScanned.value += page.scanned
-    const seen = new Set((searchResults.value ?? []).map((entry) => entry.path))
-    const extra = page.items.filter((hit) => !seen.has(hit.path)).map(toSearchEntry)
-    searchResults.value = [...(searchResults.value ?? []), ...extra]
-    searchCursor = page.next_cursor
-    searchHasMore.value = page.has_more
-  } catch (err) {
-    showToast(err instanceof Error ? err.message : t('files.list.searchFailed'))
-  } finally {
-    searchingMore.value = false
-  }
-}
-
-/** 搜索结果里这条命中的所在目录（相对搜索根；根下条目返回空串） */
-function searchParent(entry: EntryInfo): string {
-  const rel = entry.rel ?? ''
-  const index = rel.lastIndexOf('/')
-  return index < 0 ? '' : rel.slice(0, index)
-}
-
-function clearSearch() {
-  searchToken += 1
-  searchTerm.value = ''
-  searchResults.value = null
-  searchCursor = null
-  searchHasMore.value = false
-  searchScanned.value = 0
-  searching.value = false
-  searchingMore.value = false
-}
+// 状态机在 useFileSearch 里：防抖、递归开关持久化、游标续页与竞态令牌
+const {
+  searchTerm,
+  searchResults,
+  searching,
+  searchingMore,
+  searchScanned,
+  searchHasMore,
+  recursiveSearch,
+  scheduleSearch,
+  toggleRecursiveSearch,
+  runSearch,
+  loadMoreSearch,
+  clearSearch,
+} = useFileSearch({
+  currentPath,
+  onError: (err) => showToast(err instanceof Error ? err.message : t('files.list.searchFailed')),
+})
 
 // ---------------- 上传 ----------------
 /** 分片大小（MiB，0 = 关闭分块）与失败重试次数：跟挂载点清单一起下发（3.2.3.1） */
@@ -2141,78 +1996,6 @@ async function closeEditor(): Promise<boolean> {
   return true
 }
 
-/** 断链：后端无法跟随解析（目标不存在或逃出挂载点），target_is_dir 缺省/null */
-function linkBroken(entry: EntryInfo): boolean {
-  return Boolean(entry.is_symlink) && entry.target_is_dir == null
-}
-
-/** 软链接指向目录：按目录渲染（可进入），图标叠快捷方式箭头 */
-function linkToDir(entry: EntryInfo): boolean {
-  return Boolean(entry.is_symlink) && entry.target_is_dir === true
-}
-
-/**
- * 目录语义：真实目录，或目标解析为目录的软链接。
- *
- * lstat 下软链接自身的 `is_dir` 永远是 false，目标类型只在 `target_is_dir`；
- * 分组、大小占位、缩略图与菜单都必须按目标类型判断，否则 Nas 这类
- * 目录链接会掉进「文件」区块并显示 0 B（FileBrowser 同口径：跟随目标）。
- */
-function isFolderEntry(entry: EntryInfo): boolean {
-  return entry.is_dir || linkToDir(entry)
-}
-
-/** FileBrowser 参考：按扩展名 / 类型区分图标，文件夹用实心图标并跟随项目主色 accent */
-const FONT_EXTS = new Set(['ttf', 'otf', 'ttc', 'woff', 'woff2', 'eot'])
-const SHELL_EXTS = new Set(['sh', 'bash', 'zsh', 'fish', 'ksh', 'csh', 'bat', 'cmd', 'ps1'])
-const CODE_EXTS = new Set([
-  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'vue', 'svelte',
-  'py', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'java', 'kt', 'kts',
-  'rb', 'php', 'lua', 'pl', 'sql', 'css', 'scss', 'less', 'html', 'htm',
-  'json', 'yaml', 'yml', 'toml', 'xml',
-])
-const DOC_EXTS = new Set([
-  'txt', 'md', 'markdown', 'rst', 'log', 'properties', 'conf', 'cfg', 'ini', 'env', 'csv', 'tsv',
-])
-
-function extensionOf(name: string): string {
-  const dot = name.lastIndexOf('.')
-  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
-}
-
-function iconFor(entry: EntryInfo): IconName {
-  // 软链接指向目录时也按文件夹渲染，箭头角标在模板里叠
-  if (isFolderEntry(entry)) return 'folder'
-
-  const ext = extensionOf(entry.name)
-  if (ext === '') return 'fileSolid'
-  if (FONT_EXTS.has(ext)) return 'fontSolid'
-  if (SHELL_EXTS.has(ext)) return 'terminalSolid'
-  if (CODE_EXTS.has(ext)) return 'codeSolid'
-  if (DOC_EXTS.has(ext)) return 'textSolid'
-
-  switch (entry.kind) {
-    case 'image':
-      return 'imageSolid'
-    case 'video':
-      return 'videoSolid'
-    case 'audio':
-      return 'audioSolid'
-    case 'archive':
-      return 'archiveSolid'
-    case 'text':
-      return 'textSolid'
-    default:
-      return 'fileSolid'
-  }
-}
-
-/** 文件夹走实心主色（accent），文件图标保持中性色；断链整体降透明度 */
-function toneFor(entry: EntryInfo) {
-  if (linkBroken(entry)) return 'text-muted'
-  if (isFolderEntry(entry)) return 'text-accent'
-  return 'text-muted'
-}
 
 /** 悬停标题：软链接展示目标路径与断链状态（设计文档 3.2.7） */
 function entryTitle(entry: EntryInfo): string {

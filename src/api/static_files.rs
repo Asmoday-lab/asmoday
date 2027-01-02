@@ -1,4 +1,4 @@
-//! 前端静态资源服务：rust-embed 把 `dist/` 整个吸进二进制（设计文档 2.3 / 阶段五）。
+//! 前端静态资源服务：rust-embed 把 `web/dist/` 整个吸进二进制（设计文档 2.3 / 阶段五）。
 //!
 //! - `/assets/*` 走长期强缓存（文件名带内容哈希）；
 //! - `index.html` 强制 `no-cache`，避免前端更新后浏览器跑旧代码白屏；
@@ -18,7 +18,7 @@ use crate::AppState;
 use crate::core::prefix::RuntimePrefix;
 
 #[derive(RustEmbed)]
-#[folder = "dist/"]
+#[folder = "web/dist/"]
 struct Assets;
 
 fn build_response(path: &str, body: Vec<u8>) -> Response {

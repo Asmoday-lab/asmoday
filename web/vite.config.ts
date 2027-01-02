@@ -14,7 +14,7 @@ const videoJsElements = new Set(['video-player', 'video-neutral-skin', 'media-ho
 // 开发期后端地址：默认本机，可用 ASMODAY_DEV_API 指向局域网真机（如 mi5x）
 const API_TARGET = process.env.ASMODAY_DEV_API || 'http://127.0.0.1:4242'
 
-// 前端产物输出到仓库根的 dist/，供 rust-embed 打包进单二进制（见设计文档 2.3 / 9.1）
+// 前端产物输出到 web/dist（紧随前端工程，不再污染仓库根），供 rust-embed 打包进单二进制（见设计文档 2.3 / 9.1）
 export default defineConfig({
   plugins: [
     vue({
@@ -38,7 +38,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../dist',
+    outDir: 'dist',
     emptyOutDir: true,
   },
   server: {
