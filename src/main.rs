@@ -29,6 +29,7 @@ use axum::extract::DefaultBodyLimit;
 use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::{any, delete, get, post};
+use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use clap::Parser;
 use serde_json::{Value, json};
@@ -828,6 +829,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         Some(acceptor) => {
             let tls_listener = core::tls::TlsListener::new(listener, acceptor)
                 .map_err(|e| format!("failed to start TLS listener: {e}"))?;
+            // axum 的 Connected<IncomingStream> 只为 TcpListener 与 TapIo 实现：
+            // 套一层空 tap_io，ConnectInfo<SocketAddr> 提取器才能继续工作。
+            let tls_listener = tls_listener.tap_io(|_| {});
             axum::serve(
                 tls_listener,
                 app.into_make_service_with_connect_info::<SocketAddr>(),

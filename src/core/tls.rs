@@ -230,7 +230,9 @@ DRWwPBBf76kgyAa63xr34zUWlQ+hRANCAARrSgbEwvIwYSDs8iKDKWlhxw0u1GZ/
             cert_path: dir.join("nope.pem").to_string_lossy().into_owned(),
             key_path: key.to_string_lossy().into_owned(),
         };
-        let err = acceptor(&missing, &dir).expect_err("missing cert must fail");
+        let err = acceptor(&missing, &dir)
+            .err()
+            .expect("missing cert must fail");
         assert!(err.contains("nope.pem"), "{err}");
 
         let mismatched = SslConfig {
@@ -238,7 +240,9 @@ DRWwPBBf76kgyAa63xr34zUWlQ+hRANCAARrSgbEwvIwYSDs8iKDKWlhxw0u1GZ/
             cert_path: cert.to_string_lossy().into_owned(),
             key_path: cert.to_string_lossy().into_owned(),
         };
-        let err = acceptor(&mismatched, &dir).expect_err("wrong key must fail");
+        let err = acceptor(&mismatched, &dir)
+            .err()
+            .expect("wrong key must fail");
         assert!(err.contains("TLS 私钥"), "{err}");
     }
 }
